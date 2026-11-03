@@ -6,7 +6,7 @@ import TodaySales from '@/app/sales/today/TodaySales';
 import DataState from './DataState';
 import { onGet } from '@/lib/api';
 import { ZONES } from '@/lib/zones';
-import { canSync, markSync, waitMinutes } from '@/lib/syncGate';
+import { canSync, clearSync, markSync, waitMinutes } from '@/lib/syncGate';
 import { useAsync } from '@/hooks/useAsync';
 import { useViewMode } from './ViewMode';
 import { rtGet } from '@/lib/api';
@@ -40,7 +40,7 @@ const todayKST = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/
  * 방금 돌았으면 남은 시간을 보여주며 잠근다(연타 방지). 수집 작업이라 자주 돌릴수록
  * 원천 API 에 부담이 간다.
  */
-function SyncButton({ syncKey, onDone }) {
+function SyncButton({ syncKey, onDone, onFailed }) {
   const [state, setState] = useState('idle');
   const [wait, setWait] = useState(0);
 
@@ -59,10 +59,16 @@ function SyncButton({ syncKey, onDone }) {
     markSync(syncKey);
     setWait(waitMinutes(syncKey));
     try {
-      await fetch('/api/auto-sync', { cache: 'no-store' });
+      const res = await fetch('/api/auto-sync', { cache: 'no-store' });
+      const j = await res.json().catch(() => null);
+      const bad = j?.failed?.find((f) => f.key === syncKey);
+      if (bad) throw new Error(bad.reason);
       // 작업이 백그라운드로 도는 동안 잠시 기다렸다가 값을 다시 읽는다
       setTimeout(() => { setState('idle'); onDone?.(); }, 6000);
-    } catch {
+    } catch (err) {
+      clearSync(syncKey);
+      setWait(0);
+      onFailed?.(String(err.message || err));
       setState('error');
       setTimeout(() => setState('idle'), 3000);
     }
@@ -413,7 +419,8 @@ export default function HubSummary() {
    * 돌되, 새로고침할 때마다 다시 돌지 않게 쿠키로 10분 잠금을 건다. 서버(/api/auto-sync)
    * 에도 같은 잠금이 있어 여러 사람이 동시에 들어와도 한 번만 돈다.
    *
-   * 수집은 응답 뒤에 시작되므로(서버 after) 넉넉히 기다렸다가 값을 다시 읽는다.
+   * 수집은 cloudtype 에서 따로 도니 넉넉히 기다렸다가 값을 다시 읽는다.
+   * 거절당하면 잠그지 않아 다음에 들어올 때 다시 시도하고, 이유는 타일에 띄운다.
    */
   useEffect(() => {
     if (!canSync('auto')) return;
@@ -423,7 +430,12 @@ export default function HubSummary() {
       .then((r) => r.json())
       .then((j) => {
         for (const k of j?.synced || []) markSync(k);
-        if (!alive || !j?.synced?.length) return;
+        if (!alive) return;
+        if (j?.failed?.length) {
+          clearSync('auto');
+          setSyncFailed(Object.fromEntries(j.failed.map((f) => [f.key, f.reason])));
+        }
+        if (!j?.synced?.length) return;
         setTimeout(() => {
           if (!alive) return;
           if (j.synced.includes('cafe24')) cafe24.reload();
@@ -436,6 +448,9 @@ export default function HubSummary() {
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  /** 수집이 거절된 채널과 그 이유 — { cafe24: '…' } */
+  const [syncFailed, setSyncFailed] = useState({});
 
   const offline = useAsync(async () => {
     const m = await rtGet('api/months');
@@ -466,7 +481,16 @@ export default function HubSummary() {
     const json = await onGet('api/cafe24/daily-summary', { date: todayKST() });
     const d = json?.daily;
     if (!d) return null;
-    return { revenue: d.revenue, rate: d.rate, prev: d.prevRevenue };
+    const visits = Number(json?.check?.visits?.today) || 0;
+    return {
+      revenue: d.revenue,
+      rate: d.rate,
+      prev: d.prevRevenue,
+      visits,
+      // 평소 구매전환이 1~1.5%라 방문 200명이면 2~3건은 나온다. 방문은 쌓이는데 주문이 0건이면
+      // 안 팔린 게 아니라 못 가져왔을 가능성이 크므로 "0원"이라고 단정하지 않는다.
+      notYet: !d.revenue && visits >= 200,
+    };
   }, []);
 
   /**
@@ -486,9 +510,8 @@ export default function HubSummary() {
     /**
      * 0원과 "아직 안 들어왔다"는 다르다.
      *
-     * 스마트스토어 수집은 네이버의 "변경된 주문" API 로 훑는데, 갓 결제된 주문은
-     * 발주확인 전이라 변경 이력에 안 잡힌다. 그래서 당일 주문이 실제로 있어도
-     * 한동안 0건으로 온다(다음 날이면 들어온다).
+     * 스마트스토어 당일 주문은 cloudtype 의 매시 수집으로 들어와 1시간가량 늦는다
+     * (mcp/nightlySync.js 의 ENABLE_SMARTSTORE_HOURLY).
      *
      * 그걸 "0원"으로 적으면 판매가 없었다고 읽힌다. 장사가 도는 시간대에 0건이면
      * 판매 없음이 아니라 반영 전으로 보는 게 맞다.
@@ -535,12 +558,24 @@ export default function HubSummary() {
       external: true,
       detailKey: 'cafe24',
       label: '자사몰 (Cafe24)',
-      value: cafe24.data ? won(cafe24.data.revenue) : null,
-      sub: cafe24.data
-        ? `어제 ${won(cafe24.data.prev)}${pct(cafe24.data.rate) ? ` · ${pct(cafe24.data.rate)}` : ''} · 오늘은 진행 중`
+      value: cafe24.data
+        ? !cafe24.data.revenue && syncFailed.cafe24 ? '수집 실패'
+          : cafe24.data.notYet ? '반영 전'
+          : won(cafe24.data.revenue)
         : null,
+      sub: cafe24.data
+        ? syncFailed.cafe24
+          ? `오늘 주문을 못 가져오고 있습니다 · ${syncFailed.cafe24}`
+          : cafe24.data.notYet
+            ? `방문 ${fmt(cafe24.data.visits)}명인데 주문이 안 잡혔습니다 — 수집 지연일 수 있습니다`
+            : `어제 ${won(cafe24.data.prev)}${pct(cafe24.data.rate) ? ` · ${pct(cafe24.data.rate)}` : ''} · 오늘은 진행 중`
+        : null,
+      tone: syncFailed.cafe24 || cafe24.data?.notYet ? 'stale' : null,
       syncKey: 'cafe24',
-      onSynced: () => cafe24.reload(),
+      onSynced: () => {
+        setSyncFailed((f) => ({ ...f, cafe24: null }));
+        cafe24.reload();
+      },
       state: cafe24,
     },
     {
@@ -557,7 +592,7 @@ export default function HubSummary() {
         ? smartstore.data.stale
           ? `${smartstore.data.syncedTo}까지만 반영됨 — 판매분석에서 재동기화`
           : smartstore.data.notYet
-            ? '주문이 있어도 발주확인 전에는 안 잡힙니다 — 보통 다음 날 채워집니다'
+            ? '아직 안 들어왔습니다 — 매시 수집이라 1시간가량 늦을 수 있습니다'
             : `주문 ${fmt(smartstore.data.orders)}건`
         : null,
       tone: smartstore.data?.stale || smartstore.data?.notYet ? 'stale' : null,
@@ -600,7 +635,13 @@ export default function HubSummary() {
                 {body}
                 <span className="hub-more">{on ? '접기 ▲' : `${more} ▼`}</span>
               </button>
-              {t.syncKey && <SyncButton syncKey={t.syncKey} onDone={t.onSynced} />}
+              {t.syncKey && (
+                <SyncButton
+                  syncKey={t.syncKey}
+                  onDone={t.onSynced}
+                  onFailed={(reason) => setSyncFailed((f) => ({ ...f, [t.syncKey]: reason }))}
+                />
+              )}
             </div>
           );
         }
@@ -614,7 +655,11 @@ export default function HubSummary() {
         return t.syncKey ? (
           <div className="hub-wrap" key={t.label}>
             {inner}
-            <SyncButton syncKey={t.syncKey} onDone={t.onSynced} />
+            <SyncButton
+              syncKey={t.syncKey}
+              onDone={t.onSynced}
+              onFailed={(reason) => setSyncFailed((f) => ({ ...f, [t.syncKey]: reason }))}
+            />
           </div>
         ) : (
           <div className="hub-wrap" key={t.label}>{inner}</div>

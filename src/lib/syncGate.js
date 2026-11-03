@@ -35,3 +35,8 @@ export function waitMinutes(name) {
 export function markSync(name) {
   writePref(key(name), String(Date.now()));
 }
+
+/** 실패했으면 잠금을 푼다 — 돌지도 않았는데 "N분 뒤 가능"으로 막아 두면 안 된다 */
+export function clearSync(name) {
+  writePref(key(name), '0');
+}

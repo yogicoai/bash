@@ -1,4 +1,3 @@
-import { after } from 'next/server';
 import { upstreamAuthHeaders, upstreamBase } from '@/lib/upstream';
 
 /**
@@ -13,8 +12,10 @@ import { upstreamAuthHeaders, upstreamBase } from '@/lib/upstream';
  *   쿨다운 — 마지막으로 돌린 지 얼마 안 됐으면 건너뛴다
  *   동시 실행 방지 — 이미 돌고 있으면 새로 시작하지 않는다
  *
- * 수집은 20초 넘게 걸리기도 한다. 그래서 "무엇을 돌릴지"만 정해 바로 응답하고,
- * 실제 작업은 after() 로 응답 뒤에 돌린다 — 화면이 응답을 기다리지 않게.
+ * 수집 요청이 받아들여졌는지까지 기다렸다가 답한다. onlineData 는 작업을 cloudtype 에
+ * 넘기고 바로 답하므로(1~2초) 오래 걸리지 않고, 화면도 이 응답을 기다리며 멈추지 않는다.
+ * 예전에는 after() 로 응답 뒤에 보냈는데, 거절당해도 화면이 알 수 없었고(자사몰 수집이
+ * 막힌 채 0원이 떠 있었다) 끝나기를 기다리는 약속도 없어 서버리스에서 끊길 수 있었다.
  *
  * ⚠ 서버 인스턴스마다 기억이 따로다. Vercel 처럼 인스턴스가 여럿 뜨면 쿨다운도
  *   인스턴스별로 걸리므로 최악의 경우 몇 번 더 돌 수 있다. 그래도 사람 수만큼
@@ -35,14 +36,19 @@ const COOLDOWN_MS = {
 
 const todayKST = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Seoul' });
 
-async function call(path, ms = 25_000) {
+async function call(path, ms = 20_000) {
   const res = await fetch(`${upstreamBase('on')}/${path}`, {
     cache: 'no-store',
     headers: upstreamAuthHeaders('on'),
     signal: AbortSignal.timeout(ms),
   });
-  if (!res.ok) throw new Error(`${path} → ${res.status}`);
-  return res.json().catch(() => ({}));
+  const body = await res.json().catch(() => ({}));
+  // 거절이 HTTP 200 + ok:false 로 오기도 한다 — 상태 코드만 보면 성공으로 읽힌다
+  if (!res.ok || body.ok === false) {
+    const reason = body.error === 'unauthorized' ? 'cloudtype 인증 실패(on 프로젝트 MCP_TOKEN 확인)' : body.error;
+    throw new Error(reason || `${path} → ${res.status}`);
+  }
+  return body;
 }
 
 /** 지금 돌려도 되는가 — 돌릴 수 없으면 이유를 돌려준다 */
@@ -55,13 +61,21 @@ function due(key) {
   return { ok: true };
 }
 
-/** 응답 뒤에 돌린다. 실패하면 시각을 남기지 않아 다음 방문에서 다시 시도한다. */
-function launch(key, job) {
+const JOB_PATH = { cafe24: 'api/refresh-today', smartstore: 'api/smartstore/sync-week' };
+
+/** 수집을 요청한다. 실패하면 시각을 남기지 않아 다음 방문에서 다시 시도한다. */
+async function launch(key) {
   last[key] = Date.now();
-  running[key] = job()
-    .catch(() => { last[key] = 0; })
-    .finally(() => { delete running[key]; });
-  return running[key];
+  running[key] = true;
+  try {
+    await call(JOB_PATH[key]);
+    return { key, ok: true };
+  } catch (err) {
+    last[key] = 0;
+    return { key, ok: false, reason: String(err.message || err) };
+  } finally {
+    delete running[key];
+  }
 }
 
 export async function GET() {
@@ -81,16 +95,15 @@ export async function GET() {
     else plan.push('smartstore');
   }
 
-  after(() => {
-    if (plan.includes('cafe24')) launch('cafe24', () => call('api/refresh-today', 60_000));
-    if (plan.includes('smartstore')) launch('smartstore', () => call('api/smartstore/sync-week', 60_000));
-  });
+  const results = await Promise.all(plan.map(launch));
 
   return Response.json(
     {
       success: true,
-      // 응답 시점엔 아직 시작 전이다 — 화면은 이 목록을 보고 잠시 뒤에 값을 다시 읽는다
-      synced: plan,
+      // 수집은 cloudtype 에서 따로 돈다 — 화면은 이 목록을 보고 잠시 뒤에 값을 다시 읽는다
+      synced: results.filter((r) => r.ok).map((r) => r.key),
+      // 거절당한 것 — 화면이 이유를 보여준다
+      failed: results.filter((r) => !r.ok).map(({ key, reason }) => ({ key, reason })),
       skipped: [
         ...(c.ok ? [] : [{ key: 'cafe24', reason: c.reason }]),
         ...(plan.includes('smartstore') ? [] : [{ key: 'smartstore', reason: smReason }]),
@@ -101,4 +114,5 @@ export async function GET() {
 }
 
 export const dynamic = 'force-dynamic';
+export const maxDuration = 30;
 
