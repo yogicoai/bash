@@ -13,13 +13,20 @@ const SORTS = {
   demoQty: { label: '데모(전시)', numeric: true },
 };
 
+// 물류센터 데모 창고 — 매장이 아니라 store-tokens 에 없으므로 목록에 따로 넣는다 (물류팀 요청 2026-11-18).
+// offorder /api/warehouse-stock 은 store 가 이 이름이면 "데모(물류센터)" 창고를 데모 열로 돌려준다.
+const CENTER_DEMO = '데모(물류센터)';
+const defaultSort = (s) => ({ column: s === CENTER_DEMO ? 'demoQty' : 'storeQty', asc: false });
+
 export default function WarehouseStock({ initialStore }) {
   const router = useRouter();
   const params = useSearchParams();
   const [store, setStore] = useState(initialStore || '');
   const [query, setQuery] = useState('');
   const [group, setGroup] = useState(null);
-  const [sort, setSort] = useState({ column: 'storeQty', asc: false });
+  const [sort, setSort] = useState(() => defaultSort(initialStore));
+  // 물류센터 데모는 매장(판매) 창고가 없다 — 매장재고 열을 숨긴다
+  const isCenter = store === CENTER_DEMO;
 
   // 매장 목록 — store_tokens의 키가 warehouse-stock API가 받는 매장명이다.
   const stores = useAsync(async () => {
@@ -70,6 +77,8 @@ export default function WarehouseStock({ initialStore }) {
   );
 
   function pickStore(next) {
+    // 물류센터 데모로 들어가거나 나올 때만 정렬을 그 화면 기본값으로 (매장끼리 옮길 때는 정렬 유지)
+    if (next === CENTER_DEMO || store === CENTER_DEMO) setSort(defaultSort(next));
     setStore(next);
     setGroup(null);
     setQuery('');
@@ -101,11 +110,16 @@ export default function WarehouseStock({ initialStore }) {
           <option value="">
             {stores.loading ? '매장 불러오는 중…' : '매장을 선택하세요'}
           </option>
-          {(stores.data || []).map((s) => (
-            <option key={s} value={s}>
-              {s}
-            </option>
-          ))}
+          <optgroup label="물류센터">
+            <option value={CENTER_DEMO}>{CENTER_DEMO}</option>
+          </optgroup>
+          <optgroup label="매장">
+            {(stores.data || []).map((s) => (
+              <option key={s} value={s}>
+                {s}
+              </option>
+            ))}
+          </optgroup>
         </select>
 
         <input
@@ -161,8 +175,13 @@ export default function WarehouseStock({ initialStore }) {
           {!stock.loading && !stock.error && rows.length > 0 && (
             <>
               <p className="summary">
-                총 <b>{rows.length.toLocaleString()}</b>개 품목 · 매장재고{' '}
-                <b>{totals.store.toLocaleString()}</b>개 · 데모 <b>{totals.demo.toLocaleString()}</b>개
+                총 <b>{rows.length.toLocaleString()}</b>개 품목 ·{' '}
+                {!isCenter && (
+                  <>
+                    매장재고 <b>{totals.store.toLocaleString()}</b>개 ·{' '}
+                  </>
+                )}
+                데모 <b>{totals.demo.toLocaleString()}</b>개
               </p>
 
               <div className="table-wrap">
@@ -173,13 +192,15 @@ export default function WarehouseStock({ initialStore }) {
                       <th className="col-narrow center">품목코드</th>
                       <SortableTh column="name" sort={sort} onSort={toggleSort} />
                       <th>색상 / 옵션</th>
-                      <SortableTh column="storeQty" sort={sort} onSort={toggleSort} align="right" />
+                      {!isCenter && (
+                        <SortableTh column="storeQty" sort={sort} onSort={toggleSort} align="right" />
+                      )}
                       <SortableTh column="demoQty" sort={sort} onSort={toggleSort} align="right" />
                     </tr>
                   </thead>
                   <tbody>
                     {rows.map((item) => (
-                      <Row key={`${item.code}-${item.spec}`} item={item} />
+                      <Row key={`${item.code}-${item.spec}`} item={item} showStore={!isCenter} />
                     ))}
                   </tbody>
                 </table>
@@ -209,7 +230,7 @@ function Qty({ value, warn = true }) {
   return <span className={warn && value <= 2 ? 'qty-low' : 'qty'}>{value.toLocaleString()}</span>;
 }
 
-function Row({ item }) {
+function Row({ item, showStore = true }) {
   const hex = colorOf(item.spec);
   return (
     <tr>
@@ -225,9 +246,11 @@ function Row({ item }) {
           {item.storeQty > 0 && item.storeQty <= 2 && <span className="pill pill-warn">소진임박</span>}
         </span>
       </td>
-      <td className="right mono">
-        <Qty value={item.storeQty} />
-      </td>
+      {showStore && (
+        <td className="right mono">
+          <Qty value={item.storeQty} />
+        </td>
+      )}
       <td className="right mono">
         <Qty value={item.demoQty} warn={false} />
       </td>
