@@ -24,7 +24,9 @@ import { useAsync } from '@/hooks/useAsync';
  *              원장을 못 받으면 예전 방식(실시간 API + 외부몰)으로 물러난다.
  *
  * 목표
- *   오프라인 = 좌수 관리자의 매장별 월 목표 합(jwasu/dashboard targetMonthlySales)
+ *   오프라인 = 매장 공통 월 목표 합(jwasu/admin/store-targets). 오프라인 매출 시스템과 같은 값.
+ *              jwasu/dashboard 의 targetMonthlySales 는 매니저마다 따로 저장된 값이라
+ *              매장 목표로 쓰면 어긋난다 — 아래 offTarget 계산 참고.
  *   온라인   = 몰별 월 목표 전체 합(export targets-online — 자사몰·스마트스토어뿐
  *              아니라 쿠팡·오늘의집·롯데홈쇼핑 등 외부몰까지 16곳). 실적에 외부몰이
  *              들어가므로 목표도 전체 몰이어야 기준이 맞는다.
@@ -88,8 +90,9 @@ export default function TargetProgress() {
     const inMonth = asOf.slice(0, 7) === month;
     const end = inMonth ? asOf : `${month}-${lastDay}`;
 
-    const [dash, orders, target, period, other, onDaily] = await Promise.all([
+    const [dash, storeTargets, orders, target, period, other, onDaily] = await Promise.all([
       rtGet('api/jwasu/dashboard', { searchType: 'month', month, date: end, startDate: start, endDate: end }).catch(() => null),
+      rtGet('api/jwasu/admin/store-targets', { month }).catch(() => null),
       rtGet('api/orders', { month, store: 'all' }).catch(() => null),
       onGet('api/target', { month }).catch(() => null),
       onGet('api/compare/period', { start, end }).catch(() => null),
@@ -98,15 +101,26 @@ export default function TargetProgress() {
       fetch(`/api/online-daily?month=${month}`, { cache: 'no-store' }).then((r) => r.json()).catch(() => null),
     ]);
 
-    // 오프라인 목표 — 같은 매장이 여러 행으로 오므로 매장당 한 번만 더한다
-    const seen = new Set();
-    let offTarget = 0;
+    // 오프라인 목표 — 매장 공통 목표(store-targets)가 원본이다.
+    //   jwasu/dashboard 행은 매니저 한 명씩이고 목표도 매니저마다 따로 저장돼 있어서
+    //   매장 목표로 쓰면 두 군데서 틀린다.
+    //   · 예전 값이 남은 매니저가 있으면 그 값이 잡힌다
+    //     (2026-11 현대킨텍스: 매장 목표 500만인데 매니저 행은 3,500만)
+    //   · 등록된 매니저가 없는 매장은 아예 빠진다
+    //     (2026-12 타임빌라스수원: 매장 목표 4,000만인데 행이 없음)
+    //   오프라인 매출 시스템(index.html)도 매니저 행으로 먼저 채운 뒤 매장 공통 목표로
+    //   덮어쓴다. 같은 순서로 해야 그 화면의 전체 매장 목표와 합계가 같다.
+    //   매장 공통 목표를 못 받으면 매니저 행 값만 남는다(같은 매장이면 마지막 행 — 그 화면과 같다).
+    const strip = (s) => String(s || '').replace(/\s+/g, '');
+    const offByStore = new Map();
     for (const r of dash?.data || []) {
-      const s = r.storeName;
-      if (!s || seen.has(s)) continue;
-      seen.add(s);
-      offTarget += Number(r.targetMonthlySales) || Number(r.targetAmount) || Number(r.monthlyTarget) || 0;
+      if (!r.storeName) continue;
+      offByStore.set(strip(r.storeName), Number(r.targetMonthlySales) || Number(r.targetAmount) || Number(r.monthlyTarget) || 0);
     }
+    for (const s of storeTargets?.stores || []) {
+      if (s?.storeName) offByStore.set(strip(s.storeName), Number(s.targetMonthlySales) || 0);
+    }
+    const offTarget = [...offByStore.values()].reduce((a, b) => a + b, 0);
     // 오프라인 매출 시스템의 "전체 매장 합계"와 같은 값이어야 비교가 된다.
     // 영업분석의 정산성 항목 제외(교환·차액 등)는 여기서 적용하지 않는다 —
     // 목표 달성률은 그 시스템 숫자를 기준으로 판단하기 때문이다.
