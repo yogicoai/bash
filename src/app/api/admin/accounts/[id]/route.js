@@ -5,7 +5,7 @@ import { requireMaster, sameOrigin } from '@/lib/viewer';
 /**
  * 직원 한 명 (마스터 전용)
  *   PATCH  { action: 'reset' | 'unlock' | 'activate' | 'deactivate' }
- *          { name, dept }      이름·부서 고치기
+ *          { name, title, dept }  이름·직급·부서 고치기
  *          { allow }           보이는 항목 (null = 전체)
  *   DELETE 계정 지우기
  */
@@ -41,8 +41,8 @@ export async function PATCH(req, { params }) {
         if ('allow' in body) {
           if (body.allow !== null && !Array.isArray(body.allow)) return fail('보이는 항목이 잘못되었습니다.');
           ok = (await setAllow([id], body.allow)) > 0;
-        } else if ('name' in body || 'dept' in body) {
-          ok = await updateProfile(id, { name: body.name, dept: body.dept });
+        } else if ('name' in body || 'title' in body || 'dept' in body) {
+          ok = await updateProfile(id, { name: body.name, title: body.title, dept: body.dept });
         } else return fail('바꿀 내용이 없습니다.');
         break;
       default: return fail('알 수 없는 작업입니다.');

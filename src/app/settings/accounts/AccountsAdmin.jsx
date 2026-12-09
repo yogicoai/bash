@@ -5,7 +5,7 @@ import { ALL_KEYS, CATALOG } from '@/lib/permissions';
 
 /**
  * 계정 관리 화면 (마스터 전용)
- *   위   요약(눌러서 거르기) · 추가(한 명 / 여러 명 붙여넣기)
+ *   위   요약(눌러서 거르기) · 아이디 입력 대기(명단에 아이디만 채워 계정 만들기) · 추가(한 명 / 여러 명 붙여넣기)
  *   표   직원 전체 — 상태 · 보이는 항목 · 마지막 로그인 · 초기화/잠금 해제/사용 중지/삭제
  *   창   보이는 항목 정하기 — 한 명, 또는 체크한 여러 명에게 한 번에
  */
@@ -53,38 +53,173 @@ const FILTERS = [
   { key: 'off', label: '사용 중지' },
 ];
 
-/** 붙여넣기 — 한 줄에 한 명 "아이디, 이름, 부서" (엑셀에서 복사하면 칸 사이가 탭이다) */
+/** Flow 아이디 형식 — lib/accounts.js ID_RE 와 같게 (서버가 다시 확인한다) */
+const ID_OK = /^[a-z0-9][a-z0-9._@+-]{1,63}$/;
+const badId = (v) => Boolean(v.trim()) && !ID_OK.test(v.trim().toLowerCase());
+
+/** 머리줄 칸 이름 → 필드 (엑셀 머리줄째 복사해도 알아보게) */
+const HEADS = [
+  [/^(아이디|id|flow|플로우|flow ?아이디|플로우 ?아이디|flow ?id)$/i, 'id'],
+  [/^(이름|성명|name)$/i, 'name'],
+  [/^(직급|직위|직책|title|position)$/i, 'title'],
+  [/^(부서|소속|팀|dept|department)$/i, 'dept'],
+];
+const headOf = (cell) => HEADS.find(([re]) => re.test(cell))?.[1] || null;
+
+/**
+ * 붙여넣기 — 한 줄에 한 명. 엑셀에서 복사하면 칸 사이가 탭이다.
+ *   머리줄이 있으면 그 순서대로 읽는다 (예: 아이디·이름·직급·부서, 또는 이름·직급·부서)
+ *   없으면 아이디, 이름, 부서 — 네 칸이면 아이디, 이름, 직급, 부서
+ * 머리줄에 아이디 칸이 없으면(hasId=false) 아이디 입력 대기 명단으로 들어간다.
+ * 줄 앞의 빈 칸(아이디를 비워 둔 엑셀 줄)이 밀리지 않게 줄 앞쪽은 자르지 않는다.
+ */
 function parseBulk(text) {
+  let cols = null;
   const rows = [];
-  for (const line of String(text || '').split(/\r?\n/)) {
-    const t = line.trim();
-    if (!t) continue;
-    const cells = (t.includes('\t') ? t.split('\t') : t.split(',')).map((c) => c.trim());
-    if (/^(아이디|id|flow|플로우)/i.test(cells[0])) continue; // 머리줄은 건너뛴다
-    rows.push({ id: cells[0], name: cells[1] || '', dept: cells[2] || '' });
+  for (const raw of String(text || '').split(/\r?\n/)) {
+    if (!raw.trim()) continue;
+    const cells = (raw.includes('\t') ? raw.split('\t') : raw.split(',')).map((c) => c.trim());
+    const heads = cells.map(headOf);
+    if (!rows.length && heads.some(Boolean) && cells.every((c, i) => !c || heads[i])) {
+      cols = heads; // 머리줄 — 칸 순서만 기억하고 건너뛴다
+      continue;
+    }
+    const pick = cols || (cells.length >= 4 ? ['id', 'name', 'title', 'dept'] : ['id', 'name', 'dept']);
+    const row = { id: '', name: '', title: '', dept: '' };
+    pick.forEach((k, i) => { if (k && cells[i]) row[k] = cells[i]; });
+    rows.push(row);
   }
-  return rows;
+  const hasId = !cols || cols.includes('id');
+  const kept = rows.filter((r) => (hasId ? r.id : r.name));
+  return { rows: kept, hasId, dropped: rows.length - kept.length };
+}
+
+/** 추가 결과 알림 — 만든 수와 건너뛴 이유 */
+function addedText(r) {
+  const skipped = r.skipped || [];
+  const parts = [`${r.created.length}명 추가했습니다`];
+  if (skipped.length) {
+    const list = skipped.slice(0, 4).map((s) => `${s.id}(${s.reason})`).join(', ');
+    parts.push(`${skipped.length}명은 건너뜀: ${list}${skipped.length > 4 ? ' …' : ''}`);
+  }
+  return { text: parts.join(' · '), tone: r.created.length ? (skipped.length ? 'warn' : 'ok') : 'warn' };
+}
+
+/* ─────────────── 아이디 입력 대기 ─────────────── */
+
+function PendingPanel({ pending, busy, run }) {
+  const [ids, setIds] = useState({}); // pid → 입력한 아이디
+  const list = useMemo(
+    () => [...pending].sort((x, y) => (x.dept || '힣').localeCompare(y.dept || '힣', 'ko') || x.name.localeCompare(y.name, 'ko')),
+    [pending],
+  );
+  const filled = list.filter((p) => (ids[p.pid] || '').trim());
+  const anyBad = filled.some((p) => badId(ids[p.pid]));
+
+  const create = () =>
+    run(async () => {
+      const rows = filled.map((p) => ({ id: ids[p.pid].trim(), name: p.name, title: p.title, dept: p.dept, pid: p.pid }));
+      const r = await call('POST', '/api/admin/accounts', { accounts: rows });
+      const made = new Set(r.created);
+      // 만들어진 사람 칸은 비운다 — 건너뛴 사람은 입력한 아이디를 남겨 두어 고칠 수 있게
+      setIds((s) => {
+        const n = { ...s };
+        for (const row of rows) if (made.has(row.id.toLowerCase())) delete n[row.pid];
+        return n;
+      });
+      return addedText(r);
+    });
+
+  const drop = (p) => {
+    if (!window.confirm(`${p.name}${p.title ? ` ${p.title}` : ''} 님을 대기 명단에서 뺄까요?\n계정은 만들어지지 않습니다.`)) return;
+    run(() => call('DELETE', '/api/admin/pending', { pids: [p.pid] }), `${p.name} — 대기 명단에서 뺐습니다`);
+  };
+
+  if (!list.length) return null;
+  return (
+    <section className="acc-panel acc-pending">
+      <div className="acc-panel-head">
+        <h2>아이디 입력 대기 <span className="acc-count">{list.length}명</span></h2>
+        <span className="acc-panel-note">
+          Flow 아이디를 넣고 <b>계정 만들기</b>를 누르면 초기 비밀번호로 계정이 생기고 아래 목록으로 옮겨 갑니다. 비워 둔 사람은 그대로 남습니다.
+        </span>
+      </div>
+      <div className="table-wrap">
+        <table className="table acc-table acc-pending-table">
+          <thead>
+            <tr>
+              <th>이름</th>
+              <th>직급</th>
+              <th>부서</th>
+              <th>Flow 아이디</th>
+              <th className="right"> </th>
+            </tr>
+          </thead>
+          <tbody>
+            {list.map((p) => {
+              const v = ids[p.pid] || '';
+              return (
+                <tr key={p.pid}>
+                  <td className="strong">{p.name}</td>
+                  <td>{p.title || <span className="dim">—</span>}</td>
+                  <td>{p.dept || <span className="dim">—</span>}</td>
+                  <td>
+                    <input
+                      className={`input acc-cell-input acc-id-input ${badId(v) ? 'is-bad' : ''}`}
+                      value={v}
+                      placeholder="아이디"
+                      aria-label={`${p.name} Flow 아이디`}
+                      title={badId(v) ? '영문 소문자·숫자로 시작하고, 영문·숫자·. _ @ + - 만 쓸 수 있습니다' : undefined}
+                      onChange={(e) => setIds((s) => ({ ...s, [p.pid]: e.target.value }))}
+                      autoCapitalize="none"
+                      autoComplete="off"
+                      spellCheck={false}
+                    />
+                  </td>
+                  <td className="right">
+                    <button type="button" className="btn btn-sm" disabled={busy} onClick={() => drop(p)}>빼기</button>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      <div className="acc-pending-foot">
+        <span className="small">
+          {anyBad ? '빨간 칸의 아이디 형식을 확인해 주세요.' : filled.length ? `${filled.length}명 입력함` : '아이디를 넣은 사람만 만들어집니다.'}
+        </span>
+        <button type="button" className="btn btn-save" disabled={busy || !filled.length || anyBad} onClick={create}>
+          {filled.length ? `${filled.length}명 계정 만들기` : '계정 만들기'}
+        </button>
+      </div>
+    </section>
+  );
 }
 
 /* ─────────────── 추가 ─────────────── */
 
 function AddPanel({ initial, busy, run }) {
   const [mode, setMode] = useState('one');
-  const [form, setForm] = useState({ id: '', name: '', dept: '' });
+  const [form, setForm] = useState({ id: '', name: '', title: '', dept: '' });
   const [bulk, setBulk] = useState('');
   const parsed = useMemo(() => parseBulk(bulk), [bulk]);
 
   const submit = (rows, clear) =>
     run(async () => {
       const r = await call('POST', '/api/admin/accounts', { accounts: rows });
-      const skipped = r.skipped || [];
-      const parts = [`${r.created.length}명 추가했습니다`];
-      if (skipped.length) {
-        const list = skipped.slice(0, 4).map((s) => `${s.id}(${s.reason})`).join(', ');
-        parts.push(`${skipped.length}명은 건너뜀: ${list}${skipped.length > 4 ? ' …' : ''}`);
-      }
       if (r.created.length) clear();
-      return { text: parts.join(' · '), tone: r.created.length ? (skipped.length ? 'warn' : 'ok') : 'warn' };
+      return addedText(r);
+    });
+
+  const submitPending = (rows, clear) =>
+    run(async () => {
+      const r = await call('POST', '/api/admin/pending', { rows });
+      if (r.added) clear();
+      return {
+        text: `${r.added}명을 아이디 입력 대기에 넣었습니다${r.skipped ? ` · ${r.skipped}명은 이미 있어 건너뜀` : ''}`,
+        tone: r.added ? 'ok' : 'warn',
+      };
     });
 
   return (
@@ -105,11 +240,12 @@ function AddPanel({ initial, busy, run }) {
           className="acc-add-one"
           onSubmit={(e) => {
             e.preventDefault();
-            submit([form], () => setForm({ id: '', name: '', dept: '' }));
+            submit([form], () => setForm({ id: '', name: '', title: '', dept: '' }));
           }}
         >
           <input className="input" placeholder="Flow 아이디" value={form.id} onChange={(e) => setForm({ ...form, id: e.target.value })} autoCapitalize="none" spellCheck={false} />
           <input className="input" placeholder="이름" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+          <input className="input" placeholder="직급" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} />
           <input className="input" placeholder="부서" value={form.dept} onChange={(e) => setForm({ ...form, dept: e.target.value })} />
           <button type="submit" className="btn btn-save" disabled={busy || !form.id.trim()}>추가</button>
         </form>
@@ -118,27 +254,37 @@ function AddPanel({ initial, busy, run }) {
           <textarea
             className="input"
             rows={6}
-            placeholder={'한 줄에 한 명 — 아이디, 이름, 부서\n예) hong@yogico.kr, 홍길동, 온라인팀\n엑셀에서 세 칸을 그대로 복사해 붙여넣어도 됩니다.'}
+            placeholder={'한 줄에 한 명 — 아이디, 이름, 직급, 부서\n예) hong@yogico.kr, 홍길동, 과장, 온라인팀\n엑셀 머리줄째 복사해도 됩니다. 아이디 칸 없이 "이름, 직급, 부서"만 있으면 아이디 입력 대기로 들어갑니다.'}
             value={bulk}
             onChange={(e) => setBulk(e.target.value)}
             spellCheck={false}
           />
           <div className="acc-bulk-side">
-            {parsed.length ? (
+            {parsed.rows.length ? (
               <>
-                <div className="small">미리 보기 — {parsed.length}명</div>
+                <div className="small">
+                  미리 보기 — {parsed.rows.length}명{parsed.hasId ? '' : ' · 아이디 없이 대기 명단으로'}
+                  {parsed.dropped > 0 && ` · ${parsed.hasId ? '아이디' : '이름'} 없는 ${parsed.dropped}줄은 뺌`}
+                </div>
                 <ul className="acc-bulk-preview">
-                  {parsed.slice(0, 6).map((r, i) => (
-                    <li key={i}><b>{r.id}</b> {r.name || <i>이름 없음</i>} <span>{r.dept}</span></li>
+                  {parsed.rows.slice(0, 6).map((r, i) => (
+                    <li key={i}>
+                      {parsed.hasId && <b>{r.id}</b>} {r.name || <i>이름 없음</i>} {r.title && <em>{r.title}</em>} <span>{r.dept}</span>
+                    </li>
                   ))}
-                  {parsed.length > 6 && <li className="small">… 외 {parsed.length - 6}명</li>}
+                  {parsed.rows.length > 6 && <li className="small">… 외 {parsed.rows.length - 6}명</li>}
                 </ul>
               </>
             ) : (
               <div className="small">붙여넣으면 여기에 미리 보입니다.</div>
             )}
-            <button type="button" className="btn btn-save" disabled={busy || !parsed.length} onClick={() => submit(parsed, () => setBulk(''))}>
-              {parsed.length ? `${parsed.length}명 추가` : '추가'}
+            <button
+              type="button"
+              className="btn btn-save"
+              disabled={busy || !parsed.rows.length}
+              onClick={() => (parsed.hasId ? submit : submitPending)(parsed.rows, () => setBulk(''))}
+            >
+              {!parsed.rows.length ? '추가' : parsed.hasId ? `${parsed.rows.length}명 추가` : `${parsed.rows.length}명 대기 명단에 넣기`}
             </button>
           </div>
         </div>
@@ -311,7 +457,7 @@ export default function AccountsAdmin({ me }) {
     const needle = q.trim().toLowerCase();
     return accounts
       .filter((a) => filter === 'all' || statusOf(a).key === filter)
-      .filter((a) => !needle || `${a.id} ${a.name} ${a.dept}`.toLowerCase().includes(needle))
+      .filter((a) => !needle || `${a.id} ${a.name} ${a.title} ${a.dept}`.toLowerCase().includes(needle))
       .sort((x, y) =>
         (x.dept || '힣').localeCompare(y.dept || '힣', 'ko') || (x.name || x.id).localeCompare(y.name || y.id, 'ko'));
   }, [accounts, q, filter]);
@@ -374,9 +520,9 @@ export default function AccountsAdmin({ me }) {
   };
   const saveRow = () =>
     run(async () => {
-      await call('PATCH', one(editRow.id), { name: editRow.name, dept: editRow.dept });
+      await call('PATCH', one(editRow.id), { name: editRow.name, title: editRow.title, dept: editRow.dept });
       setEditRow(null);
-    }, '이름·부서를 고쳤습니다');
+    }, '이름·직급·부서를 고쳤습니다');
 
   const allowLabel = (a) => (a.allow === null ? '전체' : `${a.allow.length}개`);
   const allowTitle = (a) => (a.allow === null ? '모든 항목(앞으로 생기는 것 포함)' : a.allow.map((k) => KEY_NAME[k] || k).join(', ') || '아무것도 안 보임');
@@ -408,12 +554,14 @@ export default function AccountsAdmin({ me }) {
         ))}
       </div>
 
+      {data.dbReady && <PendingPanel pending={data.pending || []} busy={busy} run={run} />}
+
       {data.dbReady && <AddPanel initial={data.initial || '1234'} busy={busy} run={run} />}
 
       {data.dbReady && (
         <>
           <div className="toolbar acc-toolbar">
-            <input className="input" placeholder="아이디·이름·부서 찾기" value={q} onChange={(e) => setQ(e.target.value)} />
+            <input className="input" placeholder="아이디·이름·직급·부서 찾기" value={q} onChange={(e) => setQ(e.target.value)} />
             <span className="small">{rows.length}명 보는 중</span>
             <span className="acc-toolbar-sel">
               {selected.length > 0 && (
@@ -461,7 +609,10 @@ export default function AccountsAdmin({ me }) {
                       <td className="mono">{a.id}</td>
                       {editing ? (
                         <>
-                          <td><input className="input acc-cell-input" value={editRow.name} onChange={(e) => setEditRow({ ...editRow, name: e.target.value })} autoFocus /></td>
+                          <td className="acc-cell-pair">
+                            <input className="input acc-cell-input" placeholder="이름" aria-label="이름" value={editRow.name} onChange={(e) => setEditRow({ ...editRow, name: e.target.value })} autoFocus />
+                            <input className="input acc-cell-input acc-cell-sm" placeholder="직급" aria-label="직급" value={editRow.title} onChange={(e) => setEditRow({ ...editRow, title: e.target.value })} />
+                          </td>
                           <td>
                             <input className="input acc-cell-input" value={editRow.dept} onChange={(e) => setEditRow({ ...editRow, dept: e.target.value })} />
                             <span className="acc-cell-btns">
@@ -474,7 +625,8 @@ export default function AccountsAdmin({ me }) {
                         <>
                           <td className="strong">
                             {a.name || <span className="dim">—</span>}
-                            <button type="button" className="acc-pen" title="이름·부서 고치기" onClick={() => setEditRow({ id: a.id, name: a.name, dept: a.dept })}>✎</button>
+                            {a.title && <span className="acc-title">{a.title}</span>}
+                            <button type="button" className="acc-pen" title="이름·직급·부서 고치기" onClick={() => setEditRow({ id: a.id, name: a.name, title: a.title, dept: a.dept })}>✎</button>
                           </td>
                           <td>{a.dept || <span className="dim">—</span>}</td>
                         </>
@@ -511,6 +663,12 @@ export default function AccountsAdmin({ me }) {
         {me && (data.masters || []).includes(me) ? ' (지금 로그인)' : ''} — Vercel 환경변수(DASH_PASSWORD)로 관리하며 이 목록에는 없고 늘 전체를 봅니다.
         <br />
         항목을 숨기면 그 카드·화면·데이터가 이 대시보드에서 막힙니다. 다만 카드가 여는 외부 시스템(yogibo.kr/off 등)은 그 시스템의 로그인으로 따로 지켜야 합니다.
+        {data.store && (
+          <>
+            <br />
+            계정 저장 위치 <code>{data.store.host}</code> · DB <code>{data.store.db}</code>
+          </>
+        )}
       </p>
 
       {editor && <AllowEditor target={editor} busy={busy} onClose={() => setEditor(null)} onSave={saveAllow} />}

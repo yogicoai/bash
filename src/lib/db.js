@@ -39,9 +39,27 @@ export async function getDb() {
   return client.db(process.env.DASH_DB || 'dash');
 }
 
+/**
+ * 지금 어디에 저장하는지 — 마스터 화면에 보여 줄 서버 이름과 DB 이름만.
+ * 접속 주소의 아이디·비밀번호는 빼고 호스트만 꺼낸다.
+ */
+export function storeInfo() {
+  const m = /^mongodb(?:\+srv)?:\/\/(?:[^@/]*@)?([^/?]+)/.exec(uri());
+  if (!m) return null;
+  return { host: m[1].split(',')[0], db: process.env.DASH_DB || 'dash' };
+}
+
 /** accounts — 직원 계정 한 사람당 한 문서, _id 는 Flow 아이디(소문자) */
 export async function accountsCol() {
   return (await getDb()).collection('accounts');
+}
+
+/**
+ * pending_accounts — 아이디 입력 대기 명단. Flow 명단에서 이름·직급·부서만 먼저 넣어 두고,
+ * 마스터가 아이디를 채우면 그때 accounts 로 옮겨 간다. 계정이 아니라서 로그인과는 상관없다.
+ */
+export async function pendingCol() {
+  return (await getDb()).collection('pending_accounts');
 }
 
 /**

@@ -4,7 +4,7 @@
  *
  * accounts 문서
  *   _id         Flow 아이디(소문자)
- *   name, dept  이름 · 부서
+ *   name, title, dept  이름 · 직급 · 부서
  *   pw          null = 아직 초기 비밀번호 · 아니면 scrypt 해시
  *   mustChange  true 면 로그인하자마자 비밀번호부터 바꾸게 한다
  *   active      false 면 로그인 못 하고, 들어와 있던 세션도 끊긴다
@@ -18,7 +18,7 @@
  */
 import { randomBytes, scrypt as scryptCb, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
-import { accountsCol, failsCol } from './db';
+import { accountsCol, failsCol, pendingCol } from './db';
 import { cleanAllow } from './permissions';
 import { masterById, safeEqual } from './users';
 
@@ -139,6 +139,7 @@ function publicAccount(a, fail) {
   return {
     id: a._id,
     name: a.name || '',
+    title: a.title || '',
     dept: a.dept || '',
     active: a.active !== false,
     initial: !a.pw,
@@ -164,8 +165,9 @@ export async function listAccounts() {
 }
 
 /**
- * 여러 명 한 번에 추가 — rows: [{ id, name, dept }]
+ * 여러 명 한 번에 추가 — rows: [{ id, name, title, dept, pid? }]
  * 이미 있는 아이디는 건드리지 않고 건너뛴다(덮어쓰면 그 사람이 정한 비밀번호가 사라진다).
+ * pid 는 아이디 입력 대기 명단의 줄 — 계정이 만들어진 줄은 명단에서 뺀다.
  */
 export async function createAccounts(rows, by) {
   const col = await accountsCol();
@@ -174,6 +176,7 @@ export async function createAccounts(rows, by) {
   const skipped = [];
   const seen = new Set();
   const docs = [];
+  const pidOf = new Map();
 
   for (const row of rows || []) {
     const id = normId(row?.id);
@@ -182,8 +185,9 @@ export async function createAccounts(rows, by) {
     if (masterById(id)) { skipped.push({ id, reason: '마스터 아이디와 같음' }); continue; }
     if (seen.has(id)) { skipped.push({ id, reason: '목록에 두 번 있음' }); continue; }
     seen.add(id);
+    if (row.pid) pidOf.set(id, String(row.pid));
     docs.push({
-      _id: id, name: clip(row.name, 40), dept: clip(row.dept, 40),
+      _id: id, name: clip(row.name, 40), title: clip(row.title, 40), dept: clip(row.dept, 40),
       pw: null, mustChange: true, active: true, sv: 1, allow: null,
       createdAt: now, updatedAt: now, createdBy: by || null,
     });
@@ -206,6 +210,9 @@ export async function createAccounts(rows, by) {
     const bad = new Map(e.writeErrors.map((w) => [fresh[w.index]?._id, w.code === 11000 ? '이미 있음' : '저장 실패']));
     for (const d of fresh) (bad.has(d._id) ? skipped.push({ id: d._id, reason: bad.get(d._id) }) : created.push(d._id));
   }
+  const done = created.map((id) => pidOf.get(id)).filter(Boolean);
+  // 계정은 이미 만들어졌으니, 명단 정리가 실패해도 추가 자체는 성공으로 돌려준다(남은 줄은 화면에서 뺄 수 있다)
+  if (done.length) await removePending(done).catch((e) => console.error('[dash admin] 대기 명단 정리 실패', e?.message));
   return { created, skipped };
 }
 
@@ -215,8 +222,15 @@ async function update(id, change) {
   return r.matchedCount > 0;
 }
 
-export const updateProfile = (id, { name, dept }) =>
-  update(id, { $set: { ...(name !== undefined && { name: clip(name, 40) }), ...(dept !== undefined && { dept: clip(dept, 40) }), updatedAt: new Date() } });
+export const updateProfile = (id, { name, title, dept }) =>
+  update(id, {
+    $set: {
+      ...(name !== undefined && { name: clip(name, 40) }),
+      ...(title !== undefined && { title: clip(title, 40) }),
+      ...(dept !== undefined && { dept: clip(dept, 40) }),
+      updatedAt: new Date(),
+    },
+  });
 
 /** 사용 중지하면 들어와 있던 세션도 끊는다(sv 올림) */
 export const setActive = (id, active) =>
@@ -246,6 +260,43 @@ export async function deleteAccount(id) {
   const r = await (await accountsCol()).deleteOne({ _id: normId(id) });
   await clearFails(id);
   return r.deletedCount > 0;
+}
+
+/* ─────────────── 아이디 입력 대기 명단 ─────────────── */
+// Flow 명단의 이름·직급·부서만 먼저 넣어 두고, 마스터가 아이디를 채우면 createAccounts 로 계정이 된다.
+// 계정이 아니므로 로그인과 상관없다(따로 둔 컬렉션, lib/db.js pendingCol).
+
+const pendingKey = (r) => `${r.name}|${r.title}|${r.dept}`;
+
+export async function listPending() {
+  const rows = await (await pendingCol()).find({}).toArray();
+  return rows.map((p) => ({ pid: String(p._id), name: p.name || '', title: p.title || '', dept: p.dept || '' }));
+}
+
+/**
+ * 명단에 넣기 — rows: [{ name, title, dept }]
+ * 이름이 없는 줄, 이미 명단에 있는 같은 사람(이름·직급·부서가 모두 같음)은 건너뛴다 — 두 번 넣어도 겹치지 않게.
+ */
+export async function addPending(rows, by) {
+  const col = await pendingCol();
+  const have = new Set((await col.find({}).toArray()).map(pendingKey));
+  const now = new Date();
+  const docs = [];
+  let skipped = 0;
+  for (const r of rows || []) {
+    const doc = { name: clip(r?.name, 40), title: clip(r?.title, 40), dept: clip(r?.dept, 40) };
+    if (!doc.name || have.has(pendingKey(doc))) { skipped += 1; continue; }
+    have.add(pendingKey(doc));
+    docs.push({ _id: randomBytes(6).toString('hex'), ...doc, createdAt: now, createdBy: by || null });
+  }
+  if (docs.length) await col.insertMany(docs);
+  return { added: docs.length, skipped };
+}
+
+export async function removePending(pids) {
+  const list = [...new Set((pids || []).map(String).filter(Boolean))];
+  if (!list.length) return 0;
+  return (await (await pendingCol()).deleteMany({ _id: { $in: list } })).deletedCount;
 }
 
 /* ─────────────── 본인 비밀번호 변경 ─────────────── */
