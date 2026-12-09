@@ -1,5 +1,5 @@
 /**
- * 직원 계정 — Flow 아이디 기준. (마스터는 lib/users.js, 환경변수)
+ * 직원 계정 — Flow 아이디 기준. (공용 계정은 lib/users.js 환경변수 · 관리자 여부는 DASH_ADMINS)
  * 서버 전용 — 라우트 핸들러에서만 쓴다(node:crypto).
  *
  * accounts 문서
@@ -20,7 +20,7 @@ import { randomBytes, scrypt as scryptCb, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
 import { accountsCol, failsCol, pendingCol } from './db';
 import { cleanAllow } from './permissions';
-import { masterById, safeEqual } from './users';
+import { isAdmin, masterById, safeEqual } from './users';
 
 const scrypt = promisify(scryptCb);
 
@@ -131,7 +131,7 @@ export async function clearFails(id) {
   await (await failsCol()).deleteOne({ _id: normId(id) });
 }
 
-/* ─────────────── 관리 (마스터) ─────────────── */
+/* ─────────────── 관리 (관리자 = DASH_ADMINS) ─────────────── */
 
 /** 화면에 내보낼 모양 — 비밀번호 해시는 절대 내보내지 않는다 */
 function publicAccount(a, fail) {
@@ -145,6 +145,7 @@ function publicAccount(a, fail) {
     initial: !a.pw,
     mustChange: Boolean(a.mustChange),
     allow: a.allow ?? null,
+    admin: isAdmin(a._id), // DASH_ADMINS — 늘 전체를 보므로 보이는 항목은 쓰이지 않는다
     createdAt: a.createdAt || null,
     updatedAt: a.updatedAt || null,
     lastLoginAt: a.lastLoginAt || null,
@@ -182,7 +183,7 @@ export async function createAccounts(rows, by) {
     const id = normId(row?.id);
     if (!id) continue;
     if (!ID_RE.test(id)) { skipped.push({ id, reason: '아이디 형식이 맞지 않음' }); continue; }
-    if (masterById(id)) { skipped.push({ id, reason: '마스터 아이디와 같음' }); continue; }
+    if (masterById(id)) { skipped.push({ id, reason: '공용 계정 아이디와 같음' }); continue; }
     if (seen.has(id)) { skipped.push({ id, reason: '목록에 두 번 있음' }); continue; }
     seen.add(id);
     if (row.pid) pidOf.set(id, String(row.pid));

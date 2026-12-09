@@ -6,10 +6,17 @@ import { useEmbed } from './EmbedModal';
 import { resolveHref } from '@/lib/zones';
 import { ThemeToggle } from './Theme';
 
+/** 관리자(마스터) 화면 — 사이드바 "관리" 묶음과 홈 머리 계정 자리(AccountChip)가 같이 쓴다 */
+export const ADMIN_LINKS = [
+  { href: '/settings/accounts', icon: '🔐', name: '계정 관리' },
+  { href: '/settings/activity', icon: '📊', name: '접속 기록' },
+];
+
 /**
  * 좌측 사이드바.
  * groups — 이 사람에게 허락된 카드만 남긴 목록(레이아웃이 서버에서 걸러 넘긴다).
- * viewer — { id, name, role } · 마스터면 맨 아래 "관리" 묶음에 계정 관리가 붙는다.
+ * viewer — { id, name, role, shared } · 관리자(role 'master', DASH_ADMINS)면 맨 아래 "관리" 묶음이 붙는다.
+ *          공용 계정(shared, yogibo)은 비밀번호를 여기서 못 바꾸므로 이름에 링크를 걸지 않는다.
  */
 export default function Sidebar({ viewer, groups = [] }) {
   const pathname = usePathname();
@@ -73,10 +80,12 @@ export default function Sidebar({ viewer, groups = [] }) {
         {isMaster && (
           <div className="sb-group">
             <div className="sb-group-label">관리</div>
-            <Link href="/settings/accounts" className={`sb-item ${pathname === '/settings/accounts' ? 'active' : ''}`}>
-              <span className="sb-ic">🔐</span>
-              <span className="sb-label">계정 관리</span>
-            </Link>
+            {ADMIN_LINKS.map((l) => (
+              <Link key={l.href} href={l.href} className={`sb-item ${pathname === l.href ? 'active' : ''}`}>
+                <span className="sb-ic">{l.icon}</span>
+                <span className="sb-label">{l.name}</span>
+              </Link>
+            ))}
           </div>
         )}
       </nav>
@@ -84,13 +93,14 @@ export default function Sidebar({ viewer, groups = [] }) {
       <div className="sb-foot sb-foot-theme"><ThemeToggle /></div>
       <div className="sb-foot">
         {viewer && (
-          isMaster ? (
-            <span className="sb-me" title={`${viewer.id} — 마스터 계정`}>
-              {viewer.id} <i className="sb-role">마스터</i>
+          viewer.shared ? (
+            <span className="sb-me" title={`${viewer.id} — 공용 계정 (비밀번호는 Vercel 환경변수에서 관리)`}>
+              {viewer.id} <i className="sb-role">공용</i>
             </span>
           ) : (
             <Link href="/account/password" className="sb-me sb-me-link" title={`${viewer.id} · 눌러서 비밀번호 변경`}>
               {viewer.name || viewer.id}
+              {isMaster && <i className="sb-role">마스터</i>}
             </Link>
           )
         )}

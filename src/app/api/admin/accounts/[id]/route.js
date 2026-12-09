@@ -1,9 +1,9 @@
 import { dbConfigured } from '@/lib/db';
-import { clearFails, deleteAccount, resetPassword, setActive, setAllow, updateProfile } from '@/lib/accounts';
+import { clearFails, deleteAccount, normId, resetPassword, setActive, setAllow, updateProfile } from '@/lib/accounts';
 import { requireMaster, sameOrigin } from '@/lib/viewer';
 
 /**
- * 직원 한 명 (마스터 전용)
+ * 직원 한 명 (관리자 = DASH_ADMINS 전용)
  *   PATCH  { action: 'reset' | 'unlock' | 'activate' | 'deactivate' }
  *          { name, title, dept }  이름·직급·부서 고치기
  *          { allow }           보이는 항목 (null = 전체)
@@ -12,11 +12,22 @@ import { requireMaster, sameOrigin } from '@/lib/viewer';
 const fail = (error, status = 400) => Response.json({ success: false, error }, { status });
 
 async function guard(req) {
-  if (!sameOrigin(req)) return fail('잘못된 요청', 403);
-  if (!(await requireMaster())) return fail('관리자만 쓸 수 있습니다.', 403);
-  if (!dbConfigured()) return fail('계정 저장소(MONGODB_URI)가 설정되지 않았습니다.', 503);
-  return null;
+  if (!sameOrigin(req)) return { blocked: fail('잘못된 요청', 403) };
+  const m = await requireMaster();
+  if (!m) return { blocked: fail('관리자만 쓸 수 있습니다.', 403) };
+  if (!dbConfigured()) return { blocked: fail('계정 저장소(MONGODB_URI)가 설정되지 않았습니다.', 503) };
+  return { me: m.u };
 }
+
+/**
+ * 관리자는 직원 계정이라 이 목록에 본인도 있다 — 본인을 끄거나 지우거나 초기화하면
+ * 그 자리에서 관리 화면에서 쫓겨나므로 막는다(본인 비밀번호는 왼쪽 아래 이름을 눌러 바꾼다).
+ */
+const SELF_BLOCK = {
+  reset: '본인 비밀번호는 왼쪽 아래 이름을 눌러 바꿔 주세요.',
+  deactivate: '본인 계정은 사용 중지할 수 없습니다 — 다른 관리자에게 요청하세요.',
+  delete: '본인 계정은 지울 수 없습니다 — 다른 관리자에게 요청하세요.',
+};
 
 const idOf = async (params) => {
   const raw = (await params).id || '';
@@ -24,11 +35,12 @@ const idOf = async (params) => {
 };
 
 export async function PATCH(req, { params }) {
-  const blocked = await guard(req);
+  const { blocked, me } = await guard(req);
   if (blocked) return blocked;
   const id = await idOf(params);
   const body = await req.json().catch(() => null);
   if (!body) return fail('잘못된 요청');
+  if (normId(id) === me && SELF_BLOCK[body.action]) return fail(SELF_BLOCK[body.action]);
 
   try {
     let ok;
@@ -55,10 +67,12 @@ export async function PATCH(req, { params }) {
 }
 
 export async function DELETE(req, { params }) {
-  const blocked = await guard(req);
+  const { blocked, me } = await guard(req);
   if (blocked) return blocked;
+  const id = await idOf(params);
+  if (normId(id) === me) return fail(SELF_BLOCK.delete);
   try {
-    return (await deleteAccount(await idOf(params))) ? Response.json({ success: true }) : fail('없는 계정입니다.', 404);
+    return (await deleteAccount(id)) ? Response.json({ success: true }) : fail('없는 계정입니다.', 404);
   } catch (e) {
     console.error('[dash admin] 계정 저장소 오류', e?.message);
     return fail('계정 저장소에 연결하지 못했습니다. 잠시 뒤 다시 시도해 주세요.', 503);

@@ -3,6 +3,7 @@
 import { usePathname, useSearchParams } from 'next/navigation';
 import { Suspense } from 'react';
 import Sidebar from './Sidebar';
+import ActivityTracker from './ActivityTracker';
 import { EmbedProvider } from './EmbedModal';
 import { ViewModeProvider, useViewMode } from './ViewMode';
 
@@ -22,6 +23,7 @@ function Frame({ children, viewer, groups }) {
 
   return (
     <div className={`app ${hideSidebar ? 'app-solo' : ''}`}>
+      {viewer && <ActivityTracker />}
       {!hideSidebar && <Sidebar viewer={viewer} groups={groups} />}
       <div className="app-main">{children}</div>
     </div>

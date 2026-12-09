@@ -2,6 +2,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { ZONE_COMMANDS, isLocal } from '@/lib/zones';
+import { trackOpen } from '@/lib/track';
 
 /** 화면 자체 비밀번호 안내 — dash 로그인을 통과한 사람에게만 서버가 내려준다 */
 function ScreenPassword({ slug }) {
@@ -37,10 +38,16 @@ function ScreenPassword({ slug }) {
 
 const EmbedContext = createContext({ open: () => {} });
 
-/** 외부 화면을 팝업(iframe)으로 띄우는 컨텍스트 — 사이드바·카드 어디서든 open(item) */
+/**
+ * 외부 화면을 팝업(iframe)으로 띄우는 컨텍스트 — 사이드바·카드 어디서든 open(item).
+ * 팝업은 모두 여기를 지나므로 접속 기록(항목 열기)도 여기서 한 번만 남긴다.
+ */
 export function EmbedProvider({ children }) {
   const [item, setItem] = useState(null);
-  const open = useCallback((i) => setItem(i), []);
+  const open = useCallback((i) => {
+    trackOpen(i);
+    setItem(i);
+  }, []);
   const close = useCallback(() => setItem(null), []);
 
   useEffect(() => {
@@ -79,6 +86,7 @@ export function EmbedProvider({ children }) {
                   href={item.href}
                   target="_blank"
                   rel="noopener noreferrer"
+                  data-notrack
                 >
                   크게 열기 ↗
                 </a>
@@ -89,7 +97,7 @@ export function EmbedProvider({ children }) {
               <div className="embed-hint embed-hint-warn">
                 이 화면은 팝업 안에서는 끝까지 동작하지 않습니다
                 {' — '}
-                <a href={item.href} target="_blank" rel="noopener noreferrer">크게 열기 ↗</a>
+                <a href={item.href} target="_blank" rel="noopener noreferrer" data-notrack>크게 열기 ↗</a>
                 로 넘어가 주세요.
               </div>
             )}

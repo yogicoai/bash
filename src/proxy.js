@@ -3,12 +3,15 @@ import {
   COOKIE_NAME, MAX_AGE_SEC, RECHECK_SEC, RENEW_BEFORE_SEC,
   cookieOptions, masterStamp, nowSec, readSession, sign,
 } from '@/lib/session';
-import { masterById } from '@/lib/users';
+import { isAdmin, masterById } from '@/lib/users';
 import { lookupAccount } from '@/lib/accountCheck';
 import { MUST_CHANGE_PATHS, VIEWER_HEADERS, canAccess, ruleFor } from '@/lib/permissions';
 
-/** 로그인 없이 열리는 경로 */
-const PUBLIC = ['/login', '/api/auth/login'];
+/**
+ * 로그인 없이 열리는 경로.
+ * /api/apps 는 다른 사내 앱 서버가 부르는 로그인 확인 — 쿠키 대신 앱 토큰(DASH_APP_TOKENS)을 라우트가 직접 확인한다.
+ */
+const PUBLIC = ['/login', '/api/auth/login', '/api/apps'];
 
 /*
  * 읽기 전용 API 토큰 (2026-10-22, 점검 요청 6번) — 로그인 없이 대시보드 요약 데이터를 GET 으로만 가져가게 한다.
@@ -79,7 +82,7 @@ function sneaky(pathname) {
 
 /**
  * 세션 확인. 통과하면 { claims, refresh }, 끊어야 하면 { end: 이유 }.
- *   마스터 — 환경변수 계정이 그대로 있고 비밀번호가 그대로인지(매 요청, 저장소 안 씀)
+ *   공용   — 환경변수 계정이 그대로 있고 비밀번호가 그대로인지(매 요청, 저장소 안 씀)
  *   직원   — RECHECK_SEC 마다 저장소에서 계정을 다시 본다. 저장소가 안 되면 쿠키에 적힌
  *            권한으로 계속 간다(권한이 넓어지지는 않는다).
  */
@@ -147,11 +150,15 @@ export async function proxy(req) {
   if (checked.end) return endSession(req, checked.end);
   const { claims, refresh } = checked;
 
+  // 관리자(마스터)는 DASH_ADMINS 명단으로 요청마다 정한다 — 공용 계정(r: 'm')이라고 관리자가 되지 않는다
+  const shared = claims.r === 'm';
+  const admin = isAdmin(claims.u);
   const viewer = {
     id: claims.u,
-    role: claims.r === 'm' ? 'master' : 'staff',
-    allow: claims.r === 'm' || !Array.isArray(claims.a) ? null : claims.a,
-    mustChange: claims.r === 's' && Boolean(claims.mc),
+    role: admin ? 'master' : 'staff',
+    shared,
+    allow: admin || shared || !Array.isArray(claims.a) ? null : claims.a,
+    mustChange: !shared && Boolean(claims.mc),
     name: claims.n || '',
   };
 
@@ -195,6 +202,7 @@ export async function proxy(req) {
   headers.set(VIEWER_HEADERS.allow, viewer.allow === null ? '*' : JSON.stringify(viewer.allow));
   headers.set(VIEWER_HEADERS.name, encodeURIComponent(viewer.name));
   headers.set(VIEWER_HEADERS.mustChange, viewer.mustChange ? '1' : '0');
+  headers.set(VIEWER_HEADERS.shared, viewer.shared ? '1' : '0');
   return finish(pass());
 }
 

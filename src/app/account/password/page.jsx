@@ -25,11 +25,11 @@ export default async function PasswordPage() {
           {forced && <><br />처음 받은 비밀번호는 다른 사람도 알 수 있어 바로 바꿉니다.</>}
         </p>
 
-        {v?.role === 'master' ? (
+        {v?.shared ? (
           <>
             <div className="warn-banner">
-              마스터 계정 비밀번호는 Vercel 환경변수 <code>DASH_PASSWORD</code> 에서 바꿉니다.
-              바꾸고 다시 배포하면 예전 비밀번호로 들어와 있던 마스터 세션이 모두 끊깁니다.
+              공용 계정 비밀번호는 Vercel 환경변수 <code>DASH_PASSWORD</code> 에서 바꿉니다.
+              바꾸고 다시 배포하면 예전 비밀번호로 들어와 있던 공용 계정 세션이 모두 끊깁니다.
             </div>
             <Link href="/" className="btn">← 대시보드로</Link>
           </>

@@ -10,7 +10,8 @@ import { requireSession, sameOrigin } from '@/lib/viewer';
  *   첫 로그인(초기 비밀번호)이면 지금 비밀번호를 다시 묻지 않는다 — 방금 그걸로 들어왔다.
  *   평소에 바꿀 때는 지금 비밀번호를 확인한다(틀리면 로그인 실패와 같이 센다).
  * 바꾸면 다른 기기에 들어와 있던 세션은 끊기고, 지금 이 브라우저만 새 세션으로 이어진다.
- * 마스터 비밀번호는 환경변수(DASH_PASSWORD)라 여기서 못 바꾼다.
+ * 공용 계정(yogibo) 비밀번호는 환경변수(DASH_PASSWORD)라 여기서 못 바꾼다.
+ * 관리자(DASH_ADMINS)도 직원 계정이므로 여기서 바꾼다.
  */
 const fail = (error, status = 400) => Response.json({ success: false, error }, { status });
 
@@ -18,7 +19,7 @@ export async function POST(req) {
   if (!sameOrigin(req)) return fail('잘못된 요청', 403);
   const s = await requireSession();
   if (!s) return fail('다시 로그인해 주세요.', 401);
-  if (s.r === 'm') return fail('마스터 비밀번호는 Vercel 환경변수 DASH_PASSWORD 에서 바꿉니다.');
+  if (s.r === 'm') return fail('공용 계정 비밀번호는 Vercel 환경변수 DASH_PASSWORD 에서 바꿉니다.');
 
   const body = await req.json().catch(() => null);
   if (!body) return fail('잘못된 요청');

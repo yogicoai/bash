@@ -22,6 +22,8 @@ npm run dev        # http://localhost:5800
 | `DASH_USERS` | 계정 목록 — `아이디:비밀번호` 를 쉼표로 구분 |
 | `DASH_PASSWORD` | (구방식) `DASH_USERS` 가 비었을 때만 쓰는 단일 비밀번호 |
 | `DASH_SESSION_SECRET` | 세션 쿠키 서명 키 (랜덤 64자 hex) |
+| `DASH_ADMINS` | 마스터(관리자) 아이디 — 쉼표 구분. 계정 관리·접속 기록은 이 사람들만 연다 (아래 "마스터 · 접속 기록") |
+| `DASH_APP_TOKENS` | 다른 사내 앱(imgCreate 등)을 대시보드 계정으로 로그인시킬 때의 앱 토큰 — `앱이름:토큰` 쉼표 구분 (아래 "다른 앱 로그인") |
 | `REALTIME_API` · `OFFORDER_API` | 오프라인 원천 API 주소 |
 | `NEXT_PUBLIC_ZONE_*` | 독립 앱 주소 (미설정 시 로컬 dev 기본값) |
 
@@ -39,6 +41,31 @@ DASH_USERS=yogico:비밀번호, design:sha256:9f86d08…, staff:비밀번호
 - `DASH_USERS` 를 비우면 기존 `DASH_PASSWORD` 단일 비밀번호 모드로 동작한다(아이디 칸이 사라진다).
 
 세션은 HMAC-SHA256 서명 쿠키(12시간)다. Web Crypto만 써서 Edge(proxy)와 Node 양쪽에서 검증된다.
+
+### 마스터 · 접속 기록 (2026-12-09)
+
+- **마스터(관리자)** 는 `DASH_ADMINS=아이디, 아이디` 에 적은 직원 계정이다. 계정 관리(`/settings/accounts`)와
+  접속 기록(`/settings/activity`)이 이 사람들에게만 열리고, 늘 모든 항목을 본다. 명단은 공개 저장소에 두지 않으려고 환경변수에 둔다.
+  비어 있으면 아무에게도 관리 화면이 열리지 않는다. 빼면 다음 요청부터 막힌다.
+- **공용 계정**(`DASH_PASSWORD` 의 `yogibo`)은 모든 항목을 보지만 **관리자가 아니다** — 계정 관리·접속 기록이 숨겨진다.
+- 관리 API 는 쿠키만 믿지 않고 저장소에서 그 계정이 지금도 쓰는 중인지·비밀번호가 그대로인지 다시 본다([src/lib/viewer.js](src/lib/viewer.js) `requireMaster`).
+  본인 계정은 관리 화면에서 사용 중지·삭제·초기화할 수 없다.
+- **접속 기록**([src/lib/activity.js](src/lib/activity.js), 저장소 `access_log`, 180일 뒤 자동 삭제)
+  - 로그인 · dash 안 화면 이동 · 카드/사이드바로 연 항목(팝업) · 📖 설명서 · 새 창/바깥 링크를 한 줄씩 남긴다.
+  - 브라우저는 [src/lib/track.js](src/lib/track.js) 로 `POST /api/opened` 를 부른다. 누가 했는지는 보낸 값이 아니라 로그인으로 정하고,
+    항목 이름·주소는 `links.js` 에서 다시 찾는다. 바깥 주소는 `?` 뒤를 버린다. 한 사람 1분 60건까지.
+  - 팝업은 모두 `EmbedModal` 의 `open()` 을 지나므로 거기서 남기고, 바깥 `<a>` 클릭은 [ActivityTracker](src/components/ActivityTracker.jsx) 가 한곳에서 받는다.
+    기록하지 않을 링크에는 `data-notrack` 을 단다. 팝업·새 창 안에서 누른 것은 남지 않는다.
+
+### 다른 앱 로그인 (2026-12-09, imgCreate)
+
+다른 사내 앱이 대시보드 아이디·비밀번호로 로그인하게 하는 서버끼리의 API. 브라우저는 부르지 않는다.
+
+- `POST /api/apps/login` `{ id, password, ip }` → `{ success, id, name, role, ver }` — 대시보드 로그인과 같은 확인([src/lib/login.js](src/lib/login.js)), 틀린 횟수 잠금도 같이 센다.
+  초기 비밀번호 상태인 직원은 거절한다(대시보드에서 먼저 바꾸게).
+- `POST /api/apps/check` `{ id, ver }` → `{ success, valid, why }` — 비밀번호 변경·초기화·사용 중지·삭제·마스터 비밀번호 변경 뒤에는 `valid: false`.
+- 인증: `Authorization: Bearer <앱 토큰>`. `DASH_APP_TOKENS=imgcreate:<토큰>` (앱마다 따로, 32자 이상). 비어 있으면 닫힌다(503).
+  앱 하나를 끊으려면 그 줄만 빼면 된다 — 그 앱의 세션도 다음 확인 때 끊긴다.
 
 ## 보기 모드
 

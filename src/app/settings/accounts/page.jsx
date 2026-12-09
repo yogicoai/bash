@@ -5,7 +5,7 @@ import AccountsAdmin from './AccountsAdmin';
 
 export const metadata = { title: '계정 관리 · 요기코퍼레이션' };
 
-/** 계정 관리 — 마스터 전용(proxy 가 먼저 막고, 여기서 한 번 더 본다) */
+/** 계정 관리 — 관리자(마스터 = DASH_ADMINS) 전용(proxy 가 먼저 막고, 여기서 한 번 더 본다) */
 export default async function AccountsPage() {
   const v = await getViewer();
   if (v?.role !== 'master') redirect('/');

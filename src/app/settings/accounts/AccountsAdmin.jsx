@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ALL_KEYS, CATALOG } from '@/lib/permissions';
 
 /**
- * 계정 관리 화면 (마스터 전용)
+ * 계정 관리 화면 (관리자 = 마스터 = DASH_ADMINS 전용)
  *   위   요약(눌러서 거르기) · 아이디 입력 대기(명단에 아이디만 채워 계정 만들기) · 추가(한 명 / 여러 명 붙여넣기)
  *   표   직원 전체 — 상태 · 보이는 항목 · 마지막 로그인 · 초기화/잠금 해제/사용 중지/삭제
  *   창   보이는 항목 정하기 — 한 명, 또는 체크한 여러 명에게 한 번에
@@ -535,7 +535,7 @@ export default function AccountsAdmin({ me }) {
       {!data.dbReady && (
         <div className="warn-banner">
           계정 저장소가 아직 연결되지 않았습니다 — Vercel <b>dash</b> 프로젝트 환경변수에 <code>MONGODB_URI</code>(onlineData 와 같은 값)를 넣고
-          다시 배포하면 직원 계정을 만들 수 있습니다. 그 전에는 마스터 계정만 로그인됩니다.
+          다시 배포하면 직원 계정을 만들 수 있습니다. 그 전에는 공용 계정만 로그인됩니다.
         </div>
       )}
 
@@ -626,6 +626,7 @@ export default function AccountsAdmin({ me }) {
                           <td className="strong">
                             {a.name || <span className="dim">—</span>}
                             {a.title && <span className="acc-title">{a.title}</span>}
+                            {a.admin && <span className="acc-admin" title="관리자 — 계정 관리·접속 기록, 늘 전체 항목">마스터</span>}
                             <button type="button" className="acc-pen" title="이름·직급·부서 고치기" onClick={() => setEditRow({ id: a.id, name: a.name, title: a.title, dept: a.dept })}>✎</button>
                           </td>
                           <td>{a.dept || <span className="dim">—</span>}</td>
@@ -636,18 +637,31 @@ export default function AccountsAdmin({ me }) {
                         {a.fails > 0 && !a.lockedUntil && <span className="acc-fails" title="최근 15분 안에 틀린 횟수">틀림 {a.fails}</span>}
                       </td>
                       <td>
-                        <button type="button" className={`acc-allow ${a.allow === null ? 'is-all' : ''}`} title={allowTitle(a)} onClick={() => openEditor([a])}>
-                          {allowLabel(a)} ▾
-                        </button>
+                        {a.admin ? (
+                          <span className="acc-allow is-all" title="관리자는 늘 모든 항목을 봅니다">전체 · 마스터</span>
+                        ) : (
+                          <button type="button" className={`acc-allow ${a.allow === null ? 'is-all' : ''}`} title={allowTitle(a)} onClick={() => openEditor([a])}>
+                            {allowLabel(a)} ▾
+                          </button>
+                        )}
                       </td>
                       <td className="dim" title={a.lastLoginIp ? `접속 ${a.lastLoginIp}` : undefined}>{when(a.lastLoginAt)}</td>
-                      <td className="right acc-actions">
-                        <button type="button" className="btn btn-sm" disabled={busy} onClick={() => reset(a)}>비밀번호 초기화</button>
-                        {(a.lockedUntil || a.fails > 0) && (
-                          <button type="button" className="btn btn-sm" disabled={busy} onClick={() => unlock(a)}>잠금 해제</button>
-                        )}
-                        <button type="button" className="btn btn-sm" disabled={busy} onClick={() => toggleActive(a)}>{a.active ? '사용 중지' : '다시 사용'}</button>
-                        <button type="button" className="btn btn-sm btn-danger" disabled={busy} onClick={() => remove(a)}>삭제</button>
+                      {/* 칸(td) 자체를 flex 로 두면 줄 높이와 어긋나 밑줄이 들뜬다 — 안쪽 div 에 둔다 */}
+                      <td className="right">
+                        <div className="acc-actions">
+                          {a.id === me ? (
+                            <span className="small">본인 — 비밀번호는 왼쪽 아래 이름에서</span>
+                          ) : (
+                            <>
+                              <button type="button" className="btn btn-sm" disabled={busy} onClick={() => reset(a)}>비밀번호 초기화</button>
+                              {(a.lockedUntil || a.fails > 0) && (
+                                <button type="button" className="btn btn-sm" disabled={busy} onClick={() => unlock(a)}>잠금 해제</button>
+                              )}
+                              <button type="button" className="btn btn-sm" disabled={busy} onClick={() => toggleActive(a)}>{a.active ? '사용 중지' : '다시 사용'}</button>
+                              <button type="button" className="btn btn-sm btn-danger" disabled={busy} onClick={() => remove(a)}>삭제</button>
+                            </>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   );
@@ -659,8 +673,11 @@ export default function AccountsAdmin({ me }) {
       )}
 
       <p className="footnote">
-        마스터 계정 <b>{(data.masters || []).join(', ') || '—'}</b>
-        {me && (data.masters || []).includes(me) ? ' (지금 로그인)' : ''} — Vercel 환경변수(DASH_PASSWORD)로 관리하며 이 목록에는 없고 늘 전체를 봅니다.
+        마스터(관리자) <b>{(data.admins || []).join(', ') || '없음'}</b> — Vercel 환경변수 <code>DASH_ADMINS</code> 로 정합니다.
+        계정 관리·접속 기록을 쓰고 늘 전체 항목을 봅니다.
+        <br />
+        공용 계정 <b>{(data.shared || []).join(', ') || '—'}</b> — 비밀번호는 환경변수(DASH_PASSWORD)로 관리하며 이 목록에는 없습니다.
+        전체 항목을 보지만 계정 관리·접속 기록은 열리지 않습니다.
         <br />
         항목을 숨기면 그 카드·화면·데이터가 이 대시보드에서 막힙니다. 다만 카드가 여는 외부 시스템(yogibo.kr/off 등)은 그 시스템의 로그인으로 따로 지켜야 합니다.
         {data.store && (

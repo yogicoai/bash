@@ -10,7 +10,8 @@
 import { cookies, headers } from 'next/headers';
 import { VIEWER_HEADERS } from './permissions';
 import { COOKIE_NAME, masterStamp, readSession } from './session';
-import { masterById } from './users';
+import { isAdmin, masterById } from './users';
+import { accountsCol } from './db';
 
 /** { id, name, role: 'master' | 'staff', allow: null | [키…], mustChange } · 로그인 전이면 null */
 export async function getViewer() {
@@ -33,16 +34,17 @@ export async function getViewer() {
     id,
     name,
     role: h.get(VIEWER_HEADERS.role) === 'master' ? 'master' : 'staff',
+    shared: h.get(VIEWER_HEADERS.shared) === '1',
     allow,
     mustChange: h.get(VIEWER_HEADERS.mustChange) === '1',
   };
 }
 
 /** 화면에 넘겨도 되는 모양 — 클라이언트 컴포넌트 props 용 */
-export const viewerProps = (v) => (v ? { id: v.id, name: v.name, role: v.role, mustChange: v.mustChange } : null);
+export const viewerProps = (v) => (v ? { id: v.id, name: v.name, role: v.role, shared: v.shared, mustChange: v.mustChange } : null);
 
 /**
- * 쿠키를 직접 확인 — 마스터는 환경변수 비밀번호 도장까지 맞아야 한다.
+ * 쿠키를 직접 확인 — 공용(환경변수) 계정은 환경변수 비밀번호 도장까지 맞아야 한다.
  * 통과하면 세션 내용, 아니면 null. (직원 계정의 sv·사용 여부는 부르는 쪽이 저장소에서 본다)
  */
 export async function requireSession() {
@@ -56,10 +58,25 @@ export async function requireSession() {
   return s;
 }
 
-/** 마스터만 — 아니면 null */
+/**
+ * 관리자(마스터 = DASH_ADMINS)만 — 아니면 null.
+ * 관리자는 보통 직원 계정이라, 쿠키 서명만 보지 않고 저장소에서 지금도 쓰는 계정인지·
+ * 비밀번호를 바꾸거나 초기화해 세션이 바뀌지 않았는지 한 번 더 본다(proxy 는 30초마다만 본다).
+ * proxy 의 5초 캐시(lookupAccount)는 쓰지 않는다 — 비밀번호를 막 바꾼 관리자가 몇 초 동안
+ * 예전 값에 걸려 거절당했다. 관리 API 는 드물게 불리므로 매번 저장소를 직접 읽는다.
+ * 저장소를 못 읽으면 관리 작업은 막는다.
+ */
 export async function requireMaster() {
   const s = await requireSession();
-  return s?.r === 'm' ? s : null;
+  if (!s || !isAdmin(s.u)) return null;
+  if (s.r === 'm') return s;
+  try {
+    const acc = await (await accountsCol()).findOne({ _id: s.u }, { projection: { active: 1, sv: 1, mustChange: 1 } });
+    if (!acc || acc.active === false || acc.mustChange || (acc.sv || 1) !== s.sv) return null;
+  } catch {
+    return null;
+  }
+  return s;
 }
 
 /**

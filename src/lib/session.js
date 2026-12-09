@@ -5,9 +5,9 @@
  * node:crypto를 쓰면 middleware에서 못 쓰기 때문에 의도적으로 subtle을 사용.
  *
  * 내용 (v2 · 2026-12-09 직원별 계정)
- *   { v: 2, u: 아이디, r: 'm'(마스터) | 's'(직원), sv, a, mc, n, exp, t }
+ *   { v: 2, u: 아이디, r: 'm'(공용 환경변수 계정) | 's'(직원), sv, a, mc, n, exp, t }
  *   sv  세션 버전 — 직원은 계정 문서의 sv(비밀번호 초기화·변경·사용 중지 때 1씩 올린다),
- *       마스터는 환경변수 비밀번호에서 만든 도장(masterStamp). 둘 다 바뀌면 그 전 세션이 끊긴다.
+ *       공용 계정은 환경변수 비밀번호에서 만든 도장(masterStamp). 둘 다 바뀌면 그 전 세션이 끊긴다.
  *   a   보이는 항목(null = 전체) · mc 첫 로그인이라 비밀번호를 바꿔야 함 · n 이름
  *   t   직원 계정을 저장소에서 마지막으로 확인한 시각 — RECHECK_SEC 가 지나면 proxy 가 다시 본다
  * v 가 2가 아닌 예전 쿠키(비밀번호 하나로 들어오던 시절)는 받지 않는다 — 전원 한 번 다시 로그인한다.
@@ -114,9 +114,9 @@ export function freshClaims({ u, r, sv, a = null, mc = 0, n = '' }) {
 }
 
 /**
- * 마스터 세션 도장 — 환경변수 비밀번호가 바뀌면 값이 달라진다.
+ * 공용(환경변수) 계정 세션 도장 — 환경변수 비밀번호가 바뀌면 값이 달라진다.
  * 쿠키에 비밀번호 해시를 그대로 넣지 않도록 서버 비밀값(DASH_SESSION_SECRET)으로 한 번 더 감싼다.
- * 이렇게 해 두면 DASH_PASSWORD 를 바꾸는 순간 예전 비밀번호로 들어와 있던 마스터 세션이 전부 끊긴다.
+ * 이렇게 해 두면 DASH_PASSWORD 를 바꾸는 순간 예전 비밀번호로 들어와 있던 공용 계정 세션이 전부 끊긴다.
  */
 const stampCache = new Map();
 export async function masterStamp(id, masterSecret) {

@@ -1,8 +1,10 @@
 /**
- * 마스터 계정 — DB 없이 환경변수로만. (직원 계정은 lib/accounts.js, 저장소에 있다)
+ * 공용 계정(환경변수 계정) — DB 없이 환경변수로만. (직원 계정은 lib/accounts.js, 저장소에 있다)
+ * 세션에는 r: 'm' 으로 들어간다. 늘 전체 항목을 보고, 저장소(MongoDB)가 끊겨도 들어올 수 있다.
  *
- * 마스터는 직원 계정을 보고·추가하고·비밀번호를 초기화하고·보이는 항목을 정한다.
- * 저장소(MongoDB)가 끊겨도 마스터는 들어올 수 있게 일부러 DB 밖에 둔다.
+ * ⚠ 2026-12-09 부터 공용 계정은 관리자가 아니다 — 계정 관리·접속 기록은 아래 DASH_ADMINS 에
+ *   적은 아이디만 쓴다(isAdmin). 공용 비밀번호를 아는 사람이 남의 비밀번호를 초기화하거나
+ *   항목 제한을 풀지 못하게 하려는 것이다.
  *
  * DASH_USERS 형식 (쉼표 또는 줄바꿈으로 구분):
  *   yogico:비밀번호, 홍길동:sha256:9f86d0818...
@@ -11,8 +13,8 @@
  * 해시값은 `npm run hash -- <비밀번호>` 로 만든다.
  *
  * 계정을 지우려면 DASH_USERS 에서 그 줄만 빼면 된다(= 즉시 철회).
- * DASH_USERS 가 비어 있으면 DASH_PASSWORD 하나로 'yogibo' 마스터 계정이 된다.
- * 비밀번호를 바꾸면 그 전 비밀번호로 들어와 있던 마스터 세션은 전부 끊긴다(session.js masterStamp).
+ * DASH_USERS 가 비어 있으면 DASH_PASSWORD 하나로 'yogibo' 공용 계정이 된다.
+ * 비밀번호를 바꾸면 그 전 비밀번호로 들어와 있던 공용 계정 세션은 전부 끊긴다(session.js masterStamp).
  *
  * ⚠ 둘 다 있으면 DASH_USERS 가 이긴다 — DASH_PASSWORD 는 아예 보지 않는다.
  *   배포 환경에 DASH_USERS 가 남아 있으면 DASH_PASSWORD 를 아무리 바꿔도
@@ -43,10 +45,30 @@ export function listUsers() {
   return legacy ? [{ id: LEGACY_ID, secret: legacy }] : [];
 }
 
-/** 마스터 아이디면 { id, secret }, 아니면 null */
+/** 공용(환경변수) 계정 아이디면 { id, secret }, 아니면 null */
 export function masterById(id) {
   const wanted = String(id || '').trim().toLowerCase();
   return (wanted && listUsers().find((u) => u.id === wanted)) || null;
+}
+
+/**
+ * 관리자(화면에서는 "마스터") — 계정 관리 · 접속 기록을 쓰는 사람.
+ *   DASH_ADMINS = "아이디@yogico.kr, 아이디@yogico.kr"   (아이디를 쉼표·줄바꿈으로)
+ * 보통 직원 계정 아이디를 적는다. 그 사람은 늘 전체 항목을 본다.
+ * 비어 있으면 관리자가 없다 — 계정 관리 화면이 아무에게도 안 열린다(공용 계정에 넘기지 않는다).
+ * 명단은 공개 저장소에 두지 않으려고 코드가 아니라 환경변수에 둔다.
+ * 빼면 다음 요청부터 바로 관리 화면이 막힌다(세션에 적어 두지 않고 요청마다 본다).
+ */
+export function adminIds() {
+  return String(process.env.DASH_ADMINS || '')
+    .split(/[\n,]+/)
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+}
+
+export function isAdmin(id) {
+  const wanted = String(id || '').trim().toLowerCase();
+  return Boolean(wanted) && adminIds().includes(wanted);
 }
 
 async function sha256Hex(text) {
@@ -64,7 +86,7 @@ export function safeEqual(a, b) {
   return diff === 0;
 }
 
-/** 마스터 비밀번호 확인 — 성공 시 { id, secret }, 실패 시 null */
+/** 공용(환경변수) 계정 비밀번호 확인 — 성공 시 { id, secret }, 실패 시 null */
 export async function verifyUser(id, password) {
   const user = masterById(id);
 

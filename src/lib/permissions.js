@@ -8,7 +8,7 @@
  * 계정의 allow
  *   null       전체 — 앞으로 새로 생기는 카드까지 다 보인다(처음 발급할 때 기본값)
  *   [키, …]    고른 것만. 새 카드가 생겨도 관리자가 체크해 주기 전에는 안 보인다
- *   마스터는 항상 전체.
+ *   관리자(마스터)와 공용 계정은 항상 전체.
  *
  * 숨기기만 해서는 안 된다 — 주소를 직접 쳐서 들어오거나 API 를 바로 부를 수 있다.
  * 그래서 페이지·API 경로마다 어느 항목에 딸렸는지 아래 표로 정하고, proxy 가 요청마다 막는다.
@@ -55,9 +55,11 @@ export function cleanAllow(list) {
 
 /**
  * 보는 사람 — proxy 가 세션에서 만들어 요청 헤더로 넘긴다(lib/viewer.js).
- *   { id, name, role: 'master' | 'staff', allow: null | [키…], mustChange }
+ *   { id, name, role: 'master' | 'staff', shared, allow: null | [키…], mustChange }
+ *   role 'master' 관리자(DASH_ADMINS, lib/users.js isAdmin) — 계정 관리·접속 기록, 늘 전체
+ *   shared       공용(환경변수) 계정 yogibo — 늘 전체지만 관리자는 아니다
  */
-export const isFull = (viewer) => Boolean(viewer) && (viewer.role === 'master' || viewer.allow == null);
+export const isFull = (viewer) => Boolean(viewer) && (viewer.role === 'master' || viewer.shared || viewer.allow == null);
 
 /** 이 항목을 볼 수 있나 */
 export function can(viewer, key) {
@@ -77,12 +79,12 @@ export function visibleGroups(viewer, groups = GROUPS) {
 /* ─────────────── 경로 → 필요한 항목 ─────────────── */
 
 const LOGIN = 'login'; // 로그인만 하면 된다
-const MASTER = 'master'; // 마스터만
+const MASTER = 'master'; // 관리자(마스터 = DASH_ADMINS)만
 const FULL = 'full'; // 표에 없는 원본 경로 — 전체 권한인 사람만
 
 /** 페이지 — 앞부분이 같으면 그 아래 주소까지 같은 규칙 */
 const PAGE_RULES = [
-  ['/settings/accounts', MASTER],
+  ['/settings', MASTER], // 계정 관리 · 접속 기록
   ['/account/password', LOGIN],
   ['/daily', ['home-daily']],
   ['/sales/today', ['home-sales']],
@@ -92,12 +94,19 @@ const PAGE_RULES = [
   ['/data', ['mcp-guide']],
 ];
 
+/**
+ * 자기 화면이 있는 항목 키 — 홈 위젯 중에서는 /daily · /sales/today 처럼 따로 열 수 있는 것만 들어간다.
+ * 접속 기록이 "열 수 있는 항목" 목록을 만들 때 쓴다(오늘 챙길 것 같은 위젯은 홈에 늘 떠 있어 따로 열지 않는다).
+ */
+export const PAGE_ITEM_KEYS = [...new Set(PAGE_RULES.flatMap(([, rule]) => (Array.isArray(rule) ? rule : [])))];
+
 /** dash 자체 API */
 const API_RULES = [
   ['/api/admin', MASTER],
   ['/api/auth', LOGIN],
   ['/api/account', LOGIN],
   ['/api/screen-password', LOGIN], // 화면 비밀번호는 라우트에서 그 화면 권한을 다시 본다
+  ['/api/opened', LOGIN], // 접속 기록 남기기 — 본인 것만, 라우트가 항목을 다시 확인한다
   ['/api/alerts', ['home-watch']],
   ['/api/online-daily', ['home-target']],
   ['/api/targets', ['home-target']],
@@ -172,4 +181,5 @@ export const VIEWER_HEADERS = {
   allow: 'x-dash-allow',
   name: 'x-dash-name',
   mustChange: 'x-dash-mc',
+  shared: 'x-dash-shared',
 };

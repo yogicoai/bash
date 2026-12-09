@@ -3,7 +3,7 @@ import { addPending, removePending } from '@/lib/accounts';
 import { requireMaster, sameOrigin } from '@/lib/viewer';
 
 /**
- * 아이디 입력 대기 명단 (마스터 전용) — 이름·직급·부서만 있고 아직 아이디가 없는 사람들.
+ * 아이디 입력 대기 명단 (관리자 = DASH_ADMINS 전용) — 이름·직급·부서만 있고 아직 아이디가 없는 사람들.
  *   POST    { rows: [{ name, title, dept }] }  명단에 넣기 (같은 사람은 두 번 들어가지 않는다)
  *   DELETE  { pids: [...] }                    명단에서 빼기
  * 아이디를 채워 계정을 만드는 건 POST /api/admin/accounts { accounts: [{ id, …, pid }] } — 만들어지면 명단에서 빠진다.

@@ -63,6 +63,26 @@ export async function pendingCol() {
 }
 
 /**
+ * access_log — 누가 언제 어느 화면·항목을 열었나(lib/activity.js). 관리자만 본다.
+ * ACCESS_KEEP_DAYS 가 지나면 Mongo 가 알아서 지운다(TTL). 인덱스는 인스턴스마다 처음 한 번만 만든다.
+ */
+export const ACCESS_KEEP_DAYS = 180;
+export async function accessCol() {
+  const col = (await getDb()).collection('access_log');
+  if (!g.__dashAccessIndex) {
+    g.__dashAccessIndex = Promise.all([
+      col.createIndex({ at: 1 }, { expireAfterSeconds: ACCESS_KEEP_DAYS * 86400 }),
+      col.createIndex({ u: 1, at: -1 }),
+    ]).catch((e) => {
+      g.__dashAccessIndex = null;
+      console.warn('[dash activity] access_log 인덱스 생성 실패', e?.message);
+    });
+  }
+  await g.__dashAccessIndex;
+  return col;
+}
+
+/**
  * login_fail — 아이디별 연속 실패 횟수. expireAt 이 지나면 Mongo 가 알아서 지운다(TTL).
  * 인덱스는 인스턴스마다 처음 한 번만 만든다(이미 있으면 그대로 넘어간다).
  */
