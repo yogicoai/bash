@@ -2,6 +2,8 @@ import { cookies } from 'next/headers';
 import './globals.css';
 import AppFrame from '@/components/AppFrame';
 import { THEME_KEY, VIEW_KEY, normalizeMode, normalizeTheme } from '@/lib/prefs';
+import { visibleGroups } from '@/lib/permissions';
+import { getViewer, viewerProps } from '@/lib/viewer';
 
 export const metadata = {
   title: '요기코퍼레이션',
@@ -14,6 +16,10 @@ export default async function RootLayout({ children }) {
   const theme = normalizeTheme(jar.get(THEME_KEY)?.value);
   const mode = normalizeMode(jar.get(VIEW_KEY)?.value);
 
+  // 사이드바도 그 사람에게 허락된 카드만 — 목록을 서버에서 걸러 넘긴다
+  const viewer = await getViewer();
+  const groups = viewer ? visibleGroups(viewer) : [];
+
   return (
     <html lang="ko" data-theme={theme}>
       <head>
@@ -23,7 +29,9 @@ export default async function RootLayout({ children }) {
         />
       </head>
       <body>
-        <AppFrame initialMode={mode}>{children}</AppFrame>
+        <AppFrame initialMode={mode} viewer={viewerProps(viewer)} groups={groups}>
+          {children}
+        </AppFrame>
       </body>
     </html>
   );

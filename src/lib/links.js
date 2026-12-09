@@ -15,6 +15,11 @@
  * windowOnly: true — 팝업(iframe) 안에서는 끝까지 동작하지 않는 화면.
  * 그래도 일단 팝업으로 연다 — 어떤 화면인지 보이는 편이 낫고, 안내와 함께
  * "크게 열기" 버튼을 띄워 새 창으로 넘어가게 한다.
+ *
+ * 직원별 보이는 항목 (2026-12-09) — 카드마다 키가 있어야 한다: key, 없으면 slug.
+ * dash 안 화면(slug 없음)은 key 를 꼭 단다. 키를 바꾸면 그 카드를 고른 직원 설정이 풀린다.
+ * 새 카드는 "전체"인 직원에게는 바로 보이고, 항목을 골라 둔 직원에게는 관리자가 체크해야 보인다.
+ * dash 안 화면이 새 API 를 부르면 lib/permissions.js 경로 표에도 넣는다.
  */
 
 import { ZONES } from './zones';
@@ -122,6 +127,7 @@ export const GROUPS = [
       },
       {
         name: '매장 창고재고',
+        key: 'stock-warehouse',
         href: '/stock/warehouse',
         icon: '📦',
         status: 'ready',
@@ -138,6 +144,7 @@ export const GROUPS = [
     items: [
       {
         name: '영업분석',
+        key: 'sales-analysis',
         href: '/sales/analysis',
         icon: '📊',
         status: 'ready',
@@ -344,6 +351,7 @@ export const GROUPS = [
     items: [
       {
         name: 'MCP 이용 안내',
+        key: 'mcp-guide',
         href: '/data',
         icon: '📥',
         status: 'ready',

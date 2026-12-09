@@ -277,13 +277,18 @@ function AdsStrip({ onlineToday }) {
       {/* 위 매출 타일과 같은 카드 언어로 — 숫자를 한 줄에 늘어놓으면 눈이 머물 데가 없다.
           노출·클릭은 매체가 자기 지면에서 직접 잰 값이라 중복이 없어 믿고 쓴다. */}
       <div className="kpi-row">
-        <Metric
-          label="광고비 비중"
-          value={onlineToday ? `${((d.spend / onlineToday) * 100).toFixed(1)}%` : '—'}
-          note={`${won(d.spend)} / 온라인 매출 ${won(onlineToday)}`}
-          hint="오늘 온라인 매출에서 광고비가 차지하는 몫 — 낮을수록 효율이 좋다"
-          tone={onlineToday && d.spend / onlineToday <= 0.15 ? 'good' : onlineToday ? 'warn' : null}
-        />
+        {/* 매출을 볼 수 없는 계정(onlineToday === null)에는 비중 대신 광고비만 */}
+        {onlineToday === null ? (
+          <Metric label="광고비" value={won(d.spend)} note="오늘 지금까지 집행" hint="매체별로 오늘 쓴 광고비 합계" />
+        ) : (
+          <Metric
+            label="광고비 비중"
+            value={onlineToday ? `${((d.spend / onlineToday) * 100).toFixed(1)}%` : '—'}
+            note={`${won(d.spend)} / 온라인 매출 ${won(onlineToday)}`}
+            hint="오늘 온라인 매출에서 광고비가 차지하는 몫 — 낮을수록 효율이 좋다"
+            tone={onlineToday && d.spend / onlineToday <= 0.15 ? 'good' : onlineToday ? 'warn' : null}
+          />
+        )}
         <Metric
           label="클릭"
           value={fmt(d.clk)}
@@ -400,7 +405,17 @@ function ChannelDetail({ channel }) {
   );
 }
 
-export default function HubSummary() {
+/**
+ * 홈의 실시간 줄 — 보는 사람 권한에 따라 매출·광고를 따로 켠다(lib/permissions.js).
+ *   showSales  home-sales — 오프라인·자사몰·스마트스토어 타일과 펼친 상세(그리고 화면을 열 때 수집 한 번)
+ *   showAds    home-ads   — 광고 줄. 매출을 못 보는 사람에게는 광고비 비중 대신 광고비만 보인다
+ */
+export default function HubSummary({ showSales = true, showAds = true }) {
+  if (showSales) return <SalesHub showAds={showAds} />;
+  return showAds ? <AdsStrip onlineToday={null} /> : null;
+}
+
+function SalesHub({ showAds }) {
   const { mode } = useViewMode();
   const [openDetail, setOpenDetail] = useState(null);
   const detailRef = useRef(null);
@@ -693,7 +708,9 @@ export default function HubSummary() {
         </div>
       )}
 
-      <AdsStrip onlineToday={(cafe24.data?.revenue || 0) + (smartstore.data?.stale ? 0 : smartstore.data?.revenue || 0)} />
+      {showAds && (
+        <AdsStrip onlineToday={(cafe24.data?.revenue || 0) + (smartstore.data?.stale ? 0 : smartstore.data?.revenue || 0)} />
+      )}
     </>
   );
 }

@@ -6,7 +6,10 @@ import Sidebar from './Sidebar';
 import { EmbedProvider } from './EmbedModal';
 import { ViewModeProvider, useViewMode } from './ViewMode';
 
-function Frame({ children }) {
+/** 셸(사이드바) 없이 카드 하나만 그리는 화면 — 로그인, 비밀번호 변경 */
+const BARE_PATHS = ['/login', '/account/password'];
+
+function Frame({ children, viewer, groups }) {
   const pathname = usePathname();
   const params = useSearchParams();
   const { mode } = useViewMode();
@@ -19,21 +22,25 @@ function Frame({ children }) {
 
   return (
     <div className={`app ${hideSidebar ? 'app-solo' : ''}`}>
-      {!hideSidebar && <Sidebar />}
+      {!hideSidebar && <Sidebar viewer={viewer} groups={groups} />}
       <div className="app-main">{children}</div>
     </div>
   );
 }
 
-export default function AppFrame({ children, initialMode }) {
+/**
+ * viewer · groups — 레이아웃(서버)이 보는 사람과 그 사람에게 허락된 카드 목록을 넘긴다.
+ * 사이드바가 GROUPS 를 직접 읽으면 숨긴 카드까지 보이므로 반드시 이걸 쓴다.
+ */
+export default function AppFrame({ children, initialMode, viewer, groups }) {
   const pathname = usePathname();
-  if (pathname === '/login') return children;
+  if (BARE_PATHS.includes(pathname)) return children;
 
   return (
     <ViewModeProvider initialMode={initialMode}>
       <EmbedProvider>
         <Suspense fallback={<div className="app"><div className="app-main">{children}</div></div>}>
-          <Frame>{children}</Frame>
+          <Frame viewer={viewer} groups={groups}>{children}</Frame>
         </Suspense>
       </EmbedProvider>
     </ViewModeProvider>

@@ -1,24 +1,20 @@
 'use client';
 
 import Link from 'next/link';
-import { useEffect, useState } from 'react';
 import { usePathname } from 'next/navigation';
-import { GROUPS } from '@/lib/links';
 import { useEmbed } from './EmbedModal';
 import { resolveHref } from '@/lib/zones';
 import { ThemeToggle } from './Theme';
 
-export default function Sidebar() {
+/**
+ * 좌측 사이드바.
+ * groups — 이 사람에게 허락된 카드만 남긴 목록(레이아웃이 서버에서 걸러 넘긴다).
+ * viewer — { id, name, role } · 마스터면 맨 아래 "관리" 묶음에 계정 관리가 붙는다.
+ */
+export default function Sidebar({ viewer, groups = [] }) {
   const pathname = usePathname();
   const { open } = useEmbed();
-  const [me, setMe] = useState(null);
-
-  useEffect(() => {
-    fetch('/api/auth/me')
-      .then((r) => r.json())
-      .then((j) => setMe(j.id))
-      .catch(() => {});
-  }, []);
+  const isMaster = viewer?.role === 'master';
 
   async function logout() {
     await fetch('/api/auth/logout', { method: 'POST' });
@@ -35,7 +31,7 @@ export default function Sidebar() {
       </Link>
 
       <nav className="sb-nav">
-        {GROUPS.map((group) => (
+        {groups.map((group) => (
           <div className="sb-group" key={group.id}>
             <div className="sb-group-label">{group.title}</div>
             {group.items.map((item) => {
@@ -73,11 +69,31 @@ export default function Sidebar() {
             })}
           </div>
         ))}
+
+        {isMaster && (
+          <div className="sb-group">
+            <div className="sb-group-label">관리</div>
+            <Link href="/settings/accounts" className={`sb-item ${pathname === '/settings/accounts' ? 'active' : ''}`}>
+              <span className="sb-ic">🔐</span>
+              <span className="sb-label">계정 관리</span>
+            </Link>
+          </div>
+        )}
       </nav>
 
       <div className="sb-foot sb-foot-theme"><ThemeToggle /></div>
       <div className="sb-foot">
-        {me && <span className="sb-me" title={`${me} 님으로 로그인`}>{me}</span>}
+        {viewer && (
+          isMaster ? (
+            <span className="sb-me" title={`${viewer.id} — 마스터 계정`}>
+              {viewer.id} <i className="sb-role">마스터</i>
+            </span>
+          ) : (
+            <Link href="/account/password" className="sb-me sb-me-link" title={`${viewer.id} · 눌러서 비밀번호 변경`}>
+              {viewer.name || viewer.id}
+            </Link>
+          )
+        )}
         <button type="button" className="sb-logout" onClick={logout}>
           로그아웃
         </button>

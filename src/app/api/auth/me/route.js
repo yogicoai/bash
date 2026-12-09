@@ -1,9 +1,9 @@
-import { cookies } from 'next/headers';
-import { COOKIE_NAME, verify } from '@/lib/session';
+import { getViewer, viewerProps } from '@/lib/viewer';
 
-/** 현재 로그인한 사람 — 사이드바 표시용 */
+/** 현재 로그인한 사람 — { id, name, role, mustChange } (proxy 가 확인해 넘긴 값) */
 export async function GET() {
-  const jar = await cookies();
-  const session = await verify(jar.get(COOKIE_NAME)?.value);
-  return Response.json({ success: true, id: session?.u || null });
+  const v = viewerProps(await getViewer());
+  return Response.json({ success: true, id: v?.id || null, ...(v || {}) });
 }
+
+export const dynamic = 'force-dynamic';
