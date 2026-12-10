@@ -4,7 +4,10 @@ import { checkLogin } from '@/lib/login';
 /**
  * 다른 사내 앱의 로그인 — POST /api/apps/login (앱 서버만 부른다, Authorization: Bearer <앱 토큰>)
  *   보내는 것  { id, password, ip }   ip 는 앱에 접속한 사람의 주소(마스터 잠금·마지막 로그인 기록용)
- *   받는 것    { success, id, name, role, ver }
+ *   받는 것    { success, id, name, role, shared, ver }
+ *     shared  true 면 여러 사람이 같이 쓰는 공용(환경변수) 계정이다. 아이디별로 데이터를 나누는 앱(jemail)은 받지 않는다.
+ *     role    'master' 는 아직 "공용 계정" 뜻이다(imgCreate 가 이 값을 쓴다). 대시보드 관리자(DASH_ADMINS)와 다르다 —
+ *             새 앱은 role 대신 shared 를 본다.
  *
  * 대시보드 로그인과 같은 확인(lib/login.js)을 거친다 — 비밀번호를 대시보드에서 바꾸면 앱도 바로 새 비밀번호로 들어가고,
  * 틀린 횟수도 대시보드와 같이 센다.
@@ -40,6 +43,7 @@ export async function POST(req) {
     id: claims.u,
     name: claims.n || '',
     role: claims.r === 'm' ? 'master' : 'staff',
+    shared: claims.r === 'm',
     ver: verOf(claims),
   });
 }
