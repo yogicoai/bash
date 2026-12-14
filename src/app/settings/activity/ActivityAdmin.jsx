@@ -5,7 +5,8 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 /**
  * 접속 기록 화면 (관리자 전용) — 데이터는 /api/admin/activity (lib/activity.js).
  *   위    기간(오늘·7일·30일·직접) · 사람 고르기 · 요약 숫자
- *   표 1  직원별 · 날짜별 — 칸의 숫자는 그날 남은 기록 수. 칸을 누르면 아래 기록이 그 사람·그날로 좁혀진다
+ *   표 1  직원별 · 날짜별 — 그날 들어왔으면 ✓ (몇 번 들어왔는지는 세지 않는다 · 12/10 사용자 요청).
+ *         ✓ 를 누르면 아래 기록이 그 사람·그날로 좁혀진다. 끝 칸은 기간 안에 들어온 날 수
  *   표 2  항목별 — 어느 카드·화면을 몇 번, 몇 명이 열었나(한 번도 안 열린 항목은 따로)
  *   표 3  기록 — 시간 · 사람 · 종류 · 항목 · 주소
  */
@@ -78,16 +79,16 @@ export default function ActivityAdmin() {
     setDay(d);
   };
 
+  // 들어온 날이 많은 사람부터 — 기록 수(화면 이동·항목 열기 횟수)로는 줄 세우지 않는다
   const people = useMemo(
     () =>
       [...(data?.people || [])].sort(
-        (a, b) => b.total - a.total || (a.dept || '힣').localeCompare(b.dept || '힣', 'ko') || who(a).localeCompare(who(b), 'ko'),
+        (a, b) =>
+          Object.keys(b.byDay).length - Object.keys(a.byDay).length ||
+          (a.dept || '힣').localeCompare(b.dept || '힣', 'ko') ||
+          who(a).localeCompare(who(b), 'ko'),
       ),
     [data],
-  );
-  const maxCell = useMemo(
-    () => Math.max(1, ...people.flatMap((p) => Object.values(p.byDay).map((c) => c.n))),
-    [people],
   );
   const items = useMemo(() => (data?.items || []).filter((i) => i.count > 0).sort((a, b) => b.count - a.count), [data]);
   const unused = useMemo(() => (data?.items || []).filter((i) => i.count === 0), [data]);
@@ -182,7 +183,7 @@ export default function ActivityAdmin() {
                 <button type="button" className="btn btn-sm" onClick={() => pickPerson('')}>← 전체 직원 보기</button>
               )}
               <span className="acc-panel-note">
-                칸의 숫자는 그날 남은 기록 수(로그인·화면 이동·항목 열기)입니다. 이름을 누르면 그 사람만, 칸을 누르면 아래 기록이 그날로 좁혀집니다.
+                ✓ 는 그날 들어왔다는 표시입니다(몇 번 들어왔는지는 세지 않습니다). 이름을 누르면 그 사람만, ✓ 를 누르면 아래 기록이 그날로 좁혀집니다.
               </span>
             </div>
             <div className="table-wrap act-matrix-wrap">
@@ -195,7 +196,7 @@ export default function ActivityAdmin() {
                         {md(d)}<br /><span className="act-dow">{dow(d)}</span>
                       </th>
                     ))}
-                    <th className="right">합계</th>
+                    <th className="right">들어온 날</th>
                     <th className="right">항목 열기</th>
                     <th>마지막 활동</th>
                     <th>많이 연 항목</th>
@@ -214,24 +215,24 @@ export default function ActivityAdmin() {
                         <span className="act-sub">{[p.dept, p.title].filter(Boolean).join(' · ') || (p.shared ? '공용 비밀번호로 들어온 기록' : p.id)}</span>
                       </td>
                       {data.days.map((d) => {
-                        const c = p.byDay[d];
-                        if (!c) return <td key={d} className="center act-cell act-cell-0">·</td>;
-                        const a = 0.1 + 0.55 * (c.n / maxCell);
+                        if (!p.byDay[d]) return <td key={d} className="center act-cell act-cell-0">·</td>;
                         return (
                           <td key={d} className="center act-cell">
                             <button
                               type="button"
-                              className={`act-heat ${u === p.id && day === d ? 'on' : ''}`}
-                              style={{ background: `rgba(37, 99, 235, ${a.toFixed(2)})`, color: a > 0.45 ? '#fff' : undefined }}
-                              title={`${who(p)} · ${md(d)} — 로그인 ${c.logins} · 항목 열기 ${c.opens} · 전체 ${c.n}`}
+                              className={`act-heat act-check ${u === p.id && day === d ? 'on' : ''}`}
+                              title={`${who(p)} · ${md(d)}(${dow(d)}) 들어옴 — 누르면 그날 기록만 봅니다`}
+                              aria-label={`${who(p)} ${md(d)} 들어옴`}
                               onClick={() => pickPerson(p.id, d)}
                             >
-                              {c.n}
+                              ✓
                             </button>
                           </td>
                         );
                       })}
-                      <td className="right strong">{p.total || <span className="dim">0</span>}</td>
+                      <td className="right strong">
+                        {Object.keys(p.byDay).length ? `${Object.keys(p.byDay).length}일` : <span className="dim">0</span>}
+                      </td>
                       <td className="right">{p.opens || <span className="dim">0</span>}</td>
                       <td className="dim">{p.total ? when(p.last) : p.account ? '기간 안에 없음' : '—'}</td>
                       <td className="act-top">

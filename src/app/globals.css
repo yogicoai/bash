@@ -1244,6 +1244,7 @@ span.acct-name:hover { border-color: var(--border); color: var(--text); }
   min-width: 34px; padding: 4px 6px; border: 0; border-radius: 6px; cursor: pointer;
   font: inherit; font-size: 12px; font-weight: 700; color: var(--text);
 }
+.act-check { background: rgba(37, 99, 235, 0.5); color: #fff; font-size: 13px; }  /* 그날 들어옴 ✓ — 몇 번인지는 세지 않는다 */
 .act-heat:hover, .act-heat.on { outline: 2px solid var(--accent); outline-offset: 1px; }
 .act-idle td { color: var(--subtle); }
 .act-idle .act-name { color: var(--muted); font-weight: 500; }

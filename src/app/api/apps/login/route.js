@@ -1,10 +1,11 @@
 import { appJson, appOf } from '@/lib/appTokens';
 import { checkLogin } from '@/lib/login';
+import { getAccount } from '@/lib/accounts';
 
 /**
  * 다른 사내 앱의 로그인 — POST /api/apps/login (앱 서버만 부른다, Authorization: Bearer <앱 토큰>)
  *   보내는 것  { id, password, ip }   ip 는 앱에 접속한 사람의 주소(마스터 잠금·마지막 로그인 기록용)
- *   받는 것    { success, id, name, role, shared, ver }
+ *   받는 것    { success, id, name, title, dept, role, shared, ver }  (title · dept = 직원 계정의 직급 · 부서, 공용 계정은 '')
  *     shared  true 면 여러 사람이 같이 쓰는 공용(환경변수) 계정이다. 아이디별로 데이터를 나누는 앱(jemail)은 받지 않는다.
  *     role    'master' 는 아직 "공용 계정" 뜻이다(imgCreate 가 이 값을 쓴다). 대시보드 관리자(DASH_ADMINS)와 다르다 —
  *             새 앱은 role 대신 shared 를 본다.
@@ -37,11 +38,14 @@ export async function POST(req) {
     }, 403);
   }
 
+  const acc = claims.r === 's' ? await getAccount(claims.u).catch(() => null) : null;
   console.log(`[dash apps] ${who.app} 로그인 → ${claims.u}`);
   return appJson({
     success: true,
     id: claims.u,
     name: claims.n || '',
+    title: acc?.title || '',
+    dept: acc?.dept || '',
     role: claims.r === 'm' ? 'master' : 'staff',
     shared: claims.r === 'm',
     ver: verOf(claims),
