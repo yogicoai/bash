@@ -27,7 +27,8 @@ export async function POST(req) {
 
   if (master || ver.startsWith('m:')) {
     // 마스터 — 환경변수 비밀번호가 그대로인지. 마스터 아이디를 직원 ver 로(또는 그 반대로) 물으면 끊는다.
-    if (!master || !ver.startsWith('m:')) return no('changed');
+    // 공용 계정 로그인 종료(12/14) — 다른 앱에 남은 공용 세션도 끊는다
+    return no('off');
     const ok = safeEqual(ver, `m:${await masterStamp(master.id, master.secret)}`);
     return ok ? appJson({ success: true, valid: true, name: '' }) : no('changed');
   }

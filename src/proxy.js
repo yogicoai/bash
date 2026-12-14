@@ -92,8 +92,8 @@ async function checkSession(session) {
   let refresh = false;
 
   if (session.r === 'm') {
-    const m = masterById(session.u);
-    if (!m || (await masterStamp(m.id, m.secret)) !== session.sv) return { end: 'changed' };
+    // 공용 계정 로그인 종료(12/14) — 남아 있던 공용 세션도 끊는다
+    return { end: 'shared' };
   } else if (now - (session.t || 0) >= RECHECK_SEC) {
     try {
       const acc = await lookupAccount(session.u);

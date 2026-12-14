@@ -18,14 +18,16 @@ import {
 const minutesLeft = (until) => Math.max(1, Math.ceil((new Date(until).getTime() - Date.now()) / 60_000));
 
 export async function checkLogin(rawId, rawPassword, ip) {
-  if (listUsers().length === 0) return { error: 'DASH_PASSWORD(마스터 계정) 미설정', status: 500 };
-
   const id = normId(rawId);
   const password = String(rawPassword ?? '');
   if (!id || !password) return { error: '아이디와 비밀번호를 넣어 주세요.', status: 400 };
 
   const db = dbConfigured();
-  const master = masterById(id);
+  // 공용 계정(yogibo) 로그인은 2026-12-14 로 끝냈다 — 각자 Flow 아이디로 들어온다
+  if (masterById(id)) {
+    return { error: '공용 아이디 로그인은 종료되었습니다. 본인 Flow 아이디와 초기 비밀번호 1234 로 로그인한 뒤 새 비밀번호를 정해 주세요.', status: 403 };
+  }
+  const master = null;
   // 잠금은 아이디별로 센다. 다만 공용 계정 아이디는 공개 저장소 코드에 있어 아무나 일부러 틀려
   // 모두를 잠가 버릴 수 있으므로, 공용 계정만 접속한 곳(IP)별로 센다.
   const lockKey = master ? `${id}|${ip || '-'}` : id;

@@ -52,8 +52,7 @@ export async function requireSession() {
   const s = await readSession(jar.get(COOKIE_NAME)?.value);
   if (!s) return null;
   if (s.r === 'm') {
-    const m = masterById(s.u);
-    if (!m || (await masterStamp(m.id, m.secret)) !== s.sv) return null;
+    return null; // 공용 계정 로그인 종료(12/14)
   }
   return s;
 }

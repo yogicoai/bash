@@ -8,6 +8,7 @@ const WHY = {
   changed: '비밀번호가 바뀌어 다시 로그인해야 합니다.',
   off: '사용이 중지된 계정입니다 — 관리자에게 문의하세요.',
   gone: '없는 계정입니다 — 관리자에게 문의하세요.',
+  shared: '공용 아이디 로그인이 종료되었습니다 — 본인 Flow 아이디로 로그인해 주세요.',
 };
 
 /**
@@ -15,7 +16,7 @@ const WHY = {
  * 지금까지 공용 비밀번호만 넣던 사람들이 "왜 아이디가 생겼지" 하지 않고 비밀번호만 넣고 들어오게 한다.
  * 개인 아이디로 한 번 들어오면 그 아이디를 이 브라우저에 기억해 다음부터는 그걸 채운다.
  */
-const DEFAULT_ID = 'yogibo';
+const DEFAULT_ID = ''; // 12/14 공용 계정 종료 — 예전엔 'yogibo' 를 채워 뒀다
 const LAST_ID_KEY = 'dash_last_id';
 
 export default function LoginForm({ next = '/', why }) {
@@ -28,7 +29,7 @@ export default function LoginForm({ next = '/', why }) {
   useEffect(() => {
     try {
       const last = window.localStorage.getItem(LAST_ID_KEY);
-      if (last) setId(last);
+      if (last && last !== 'yogibo') setId(last); // 예전 공용 아이디가 기억돼 있으면 비운다
     } catch {
       /* 저장소를 못 쓰는 브라우저면 기본값 그대로 */
     }
@@ -95,9 +96,9 @@ export default function LoginForm({ next = '/', why }) {
         {busy ? '확인 중…' : '로그인'}
       </button>
       <p className="login-help">
-        아이디를 전달받지 못하신 직원분께서는 <b>yogibo</b> 아이디와 기존에 사용하시던 비밀번호를 입력해 주세요.
+        아이디는 <b>본인 Flow 아이디(이메일)</b>입니다. 처음이시면 초기 비밀번호 <b>1234</b> 로 로그인한 뒤 새 비밀번호를 정해 주세요.
         <br />
-        개인 아이디를 받으신 분은 본인 아이디로 로그인해 주세요.
+        이미 비밀번호를 바꾸신 분은 바꾼 비밀번호로 로그인해 주세요.
       </p>
     </form>
   );
